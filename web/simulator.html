@@ -1,0 +1,1106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CoreS3-Lite 霓虹分光稜鏡水族箱 互動模擬器</title>
+  <style>
+    :root {
+      --bg: #050811;
+      --panel: rgba(13, 21, 38, 0.82);
+      --border: rgba(0, 240, 255, 0.22);
+      --cyan: #00f0ff;
+      --gold: #ffcf4a;
+      --mint: #3effa2;
+      --pink: #ff3cc7;
+      --text: #eaf6ff;
+      --muted: #849bb8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      background:
+        radial-gradient(circle at 22% 18%, rgba(0, 175, 255, 0.14), transparent 42%),
+        radial-gradient(circle at 78% 82%, rgba(255, 45, 190, 0.10), transparent 45%),
+        var(--bg);
+      color: var(--text);
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+    }
+    .shell {
+      width: 100%;
+      max-width: 1120px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: 0.4px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .pill {
+      font-size: 0.78rem;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 240, 255, 0.35);
+      background: rgba(0, 240, 255, 0.1);
+      color: var(--cyan);
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 0.95fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 880px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px;
+      backdrop-filter: blur(14px);
+    }
+
+    /* Stage area */
+    .view-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.05);
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 8px 13px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      border-color: var(--cyan);
+      background: rgba(0, 240, 255, 0.16);
+      color: #fff;
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.22);
+    }
+
+    .stage-wrap {
+      min-height: 430px;
+      border-radius: 16px;
+      background: radial-gradient(circle at 50% 60%, #0b1326 0%, #03050a 78%);
+      border: 1px solid rgba(255,255,255,0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      padding: 20px;
+    }
+
+    /* 3D Hologram Cube Mockup */
+    .holo-rig {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+    .prism-cube {
+      position: relative;
+      width: 280px;
+      height: 280px;
+      border-radius: 8px;
+      border: 1.5px solid rgba(170, 240, 255, 0.42);
+      background:
+        linear-gradient(135deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.01) 46%, rgba(0,240,255,0.08) 50%, rgba(255,255,255,0.02) 54%, rgba(255,255,255,0.08) 100%);
+      box-shadow:
+        inset 0 0 28px rgba(0, 240, 255, 0.16),
+        inset 12px 12px 24px rgba(255,255,255,0.06),
+        0 0 42px rgba(0, 220, 255, 0.18),
+        0 20px 45px rgba(0, 0, 0, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: crosshair;
+    }
+    /* Diagonal 45-deg beam splitter glass reflection line */
+    .prism-cube::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, transparent 49.2%, rgba(190, 245, 255, 0.25) 50%, transparent 50.8%);
+      pointer-events: none;
+      z-index: 4;
+    }
+    /* Top glass edge bevel */
+    .prism-cube::after {
+      content: "";
+      position: absolute;
+      inset: 6px;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 4px;
+      pointer-events: none;
+      z-index: 4;
+    }
+    #holoCanvas {
+      width: 260px;
+      height: 260px;
+      mix-blend-mode: screen;
+      filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.55));
+      z-index: 2;
+    }
+    .cores3-base {
+      margin-top: 8px;
+      width: 310px;
+      height: 52px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #272d3a 0%, #151922 100%);
+      border: 1px solid rgba(255,255,255,0.16);
+      box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.18);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      font-size: 0.78rem;
+      color: #9cb2cc;
+      position: relative;
+    }
+    .cores3-base::before {
+      content: "";
+      position: absolute;
+      top: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 220px;
+      height: 6px;
+      border-radius: 4px 4px 0 0;
+      background: radial-gradient(ellipse at center, rgba(0, 240, 255, 0.75), rgba(0, 240, 255, 0) 75%);
+    }
+    .sensor-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.72rem;
+    }
+    .led {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--mint);
+      box-shadow: 0 0 8px var(--mint);
+    }
+
+    /* Raw CoreS3 Screen View */
+    .raw-frame {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .m5-bezel {
+      background: #141821;
+      border: 2px solid #2e3748;
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.7);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    #rawCanvas {
+      width: 320px;
+      height: 240px;
+      background: #000;
+      border: 1px solid rgba(0,240,255,0.28);
+      border-radius: 4px;
+      cursor: crosshair;
+      image-rendering: pixelated;
+    }
+    .m5-label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      letter-spacing: 1px;
+    }
+
+    .caption {
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    /* Control Panel */
+    .ctrl-section {
+      margin-bottom: 16px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    .ctrl-section:last-child {
+      margin-bottom: 0;
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+    .sec-title {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--cyan);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .mini-bottle-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .mini-bottle {
+      width: 58px;
+      height: 84px;
+      flex-shrink: 0;
+      border-radius: 10px 10px 14px 14px;
+      border: 2px solid var(--cyan);
+      background: linear-gradient(180deg, rgba(0,240,255,0.08) 0%, rgba(255,190,45,0.45) 55%, rgba(255,135,20,0.75) 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.65rem;
+      font-weight: 800;
+      color: #fff6d0;
+      cursor: pointer;
+      transition: transform 0.08s linear;
+      position: relative;
+    }
+    .mini-bottle::before {
+      content: "";
+      position: absolute;
+      top: -10px;
+      width: 32px;
+      height: 10px;
+      border-radius: 4px 4px 0 0;
+      background: var(--gold);
+    }
+    button.act {
+      border: 1px solid rgba(0, 240, 255, 0.35);
+      background: rgba(0, 240, 255, 0.12);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+    button.act:active { transform: scale(0.96); }
+    button.act.gold {
+      background: linear-gradient(135deg, rgba(255, 207, 74, 0.3), rgba(255, 110, 35, 0.25));
+      border-color: var(--gold);
+      color: #fff8de;
+    }
+    button.act.pink {
+      background: rgba(255, 60, 199, 0.16);
+      border-color: rgba(255, 60, 199, 0.55);
+    }
+    button.act.active {
+      background: rgba(0, 240, 255, 0.24);
+      border-color: var(--cyan);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--cyan);
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      text-align: center;
+    }
+    .stat {
+      background: rgba(0,0,0,0.34);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 8px 4px;
+    }
+    .stat .k { font-size: 0.7rem; color: var(--muted); }
+    .stat .v { font-size: 1rem; font-weight: 700; color: var(--mint); margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topbar">
+      <h1>🐠 CoreS3-Lite 霓虹分光稜鏡水族箱 模擬器</h1>
+      <span class="pill" id="syncPill">⚡ 已同步 feeder.html 頻道 • 按空白鍵倒飼料</span>
+    </div>
+
+    <div class="main-grid">
+      <!-- Left: Visual Stage -->
+      <div class="panel">
+        <div class="view-tabs">
+          <button class="tab-btn active" data-view="holo">🧊 3D 分光稜鏡立體預覽</button>
+          <button class="tab-btn" data-view="raw">📱 CoreS3 螢幕原始輸出 (320×240)</button>
+        </div>
+
+        <div class="stage-wrap">
+          <!-- 3D Prism Mockup -->
+          <div id="holoView" class="holo-rig">
+            <div class="prism-cube" id="prismBox" title="點這裡直接在水面投食！">
+              <canvas id="holoCanvas" width="240" height="240"></canvas>
+            </div>
+            <div class="cores3-base">
+              <span>M5Stack CoreS3-Lite</span>
+              <span class="sensor-dot"><span class="led"></span>BLE + IMU + LTR553</span>
+            </div>
+          </div>
+
+          <!-- Raw 320x240 Screen -->
+          <div id="rawView" class="raw-frame">
+            <div class="m5-bezel">
+              <canvas id="rawCanvas" width="320" height="240"></canvas>
+              <div class="m5-label" id="rawModeLabel">MODE: NORMAL 320×240</div>
+            </div>
+          </div>
+
+          <div class="caption" id="stageCaption">
+            模擬 30mm 50:50 分光稜鏡架在 CoreS3-Lite 上方的透空浮影效果。純黑背景在稜鏡裡會完全透明！<br>
+            直接點擊魚缸投食，或在右側模擬手機傾斜倒飼料、手靠近與敲魚缸。
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Controls & Sensor Simulation -->
+      <div class="panel">
+        <!-- Virtual Phone Tilt Feeder -->
+        <div class="ctrl-section">
+          <div class="sec-title">
+            <span>🍼 模擬手機藍牙飼料罐</span>
+            <a href="./feeder.html" target="_blank" style="color:var(--gold); font-size:0.76rem; text-decoration:none;">開 feeder.html 連動 ↗</a>
+          </div>
+          <div class="mini-bottle-row">
+            <div class="mini-bottle" id="simBottle" title="點一下倒飼料">FOOD</div>
+            <div style="flex:1;">
+              <button class="act gold" id="btnFeed" style="width:100%;">✨ 搖一下倒飼料 (Space)</button>
+              <div class="slider-row">
+                <div class="slider-head">
+                  <span>模擬傾斜角度（超過 65° 自動滑落）</span>
+                  <span id="angleVal">0°</span>
+                </div>
+                <input id="simTilt" type="range" min="-130" max="130" value="0" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CoreS3-Lite Built-in Sensors -->
+        <div class="ctrl-section">
+          <div class="sec-title"><span>✨ CoreS3-Lite 內建感測器互動</span></div>
+          <div class="grid-2">
+            <button class="act pink" id="btnKnock">✊ 輕敲魚缸 (BMI270 IMU)</button>
+            <button class="act" id="btnAddFish">🐟 +1 條霓虹魚</button>
+          </div>
+          <div class="slider-row" style="margin-top:12px;">
+            <div class="slider-head">
+              <span>🖐️ 手掌距離感測 (LTR-553ALS)</span>
+              <span id="proxText">遠離 (0)</span>
+            </div>
+            <input id="proxSlider" type="range" min="0" max="1400" value="0" />
+          </div>
+        </div>
+
+        <!-- Display Mode & Audio -->
+        <div class="ctrl-section">
+          <div class="sec-title"><span>🧊 韌體顯示模式與音效</span></div>
+          <div class="grid-2" style="margin-bottom:8px;">
+            <button class="act active" data-mode="0">一般直看 320×240</button>
+            <button class="act" data-mode="1">30mm 稜鏡 (上下鏡像)</button>
+            <button class="act" data-mode="2">25mm 稜鏡 (HoloCubic)</button>
+            <button class="act" data-mode="3">30mm 稜鏡 (左右鏡像)</button>
+          </div>
+          <button class="act active" id="btnSound" style="width:100%;">🔊 喇叭音效（1W Speaker 模擬）：開啟</button>
+        </div>
+
+        <!-- Live Stats -->
+        <div class="stats">
+          <div class="stat"><div class="k">魚群數量</div><div class="v" id="stFish">6</div></div>
+          <div class="stat"><div class="k">吃掉飼料</div><div class="v" id="stEaten">0</div></div>
+          <div class="stat"><div class="k">畫面更新</div><div class="v" id="stFps">60</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1:1 Port of firmware/src/aquarium.h in HTML5 Canvas + Web Audio
+    // =========================================================================
+    const PALETTES = [
+      { glow: 'rgba(0, 210, 255, 0.35)',  body: '#00f0ff', stripe: '#c8ffff' }, // Electric Cyan
+      { glow: 'rgba(255, 40, 185, 0.35)', body: '#ff2dbe', stripe: '#ffc2f2' }, // Hot Magenta
+      { glow: 'rgba(255, 170, 20, 0.35)', body: '#ffaf14', stripe: '#fff5a0' }, // Solar Gold
+      { glow: 'rgba(65, 255, 140, 0.35)', body: '#41ff8c', stripe: '#d6ffe6' }, // Neon Mint
+      { glow: 'rgba(255, 95, 55, 0.35)',  body: '#ff5f37', stripe: '#ffe1aa' }, // Neon Coral
+      { glow: 'rgba(175, 95, 255, 0.35)', body: '#af5fff', stripe: '#ebd2ff' }, // Cyber Violet
+    ];
+
+    const holoCanvas = document.getElementById('holoCanvas');
+    const holoCtx    = holoCanvas.getContext('2d');
+    const rawCanvas  = document.getElementById('rawCanvas');
+    const rawCtx     = rawCanvas.getContext('2d');
+
+    // Offscreen tank buffer matching current firmware viewport size
+    const tankCanvas = document.createElement('canvas');
+    tankCanvas.width = 320;
+    tankCanvas.height = 240;
+    const ctx = tankCanvas.getContext('2d');
+
+    let displayMode = 0; // 0: 320x240, 1: 240x240 flipY, 2: 200x200 flipY, 3: 240x240 flipX
+    let soundEnabled = true;
+    let audioCtx = null;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function playTone(freq, durationMs, type = 'sine', vol = 0.08) {
+      if (!soundEnabled) return;
+      ensureAudio();
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + durationMs / 1000);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + durationMs / 1000);
+    }
+
+    function playSfx(sfx) {
+      if (!soundEnabled) return;
+      if (sfx.startle) {
+        playTone(360, 50, 'triangle', 0.11);
+        setTimeout(() => playTone(220, 80, 'triangle', 0.10), 45);
+      } else if (sfx.chomp) {
+        playTone(1180, 42, 'sine', 0.07);
+      } else if (sfx.splash) {
+        playTone(540, 45, 'sine', 0.07);
+        setTimeout(() => playTone(760, 55, 'sine', 0.07), 40);
+      }
+    }
+
+    // Tank state
+    const tank = {
+      w: 320,
+      h: 240,
+      waterY: 34,
+      time: 0,
+      curiousLevel: 0,
+      eatenCount: 0,
+      fish: [],
+      pellets: [],
+      bubbles: [],
+      ripples: [],
+      sparkles: [],
+      kelp: [
+        { xNorm: 0.08, height: 48, phase: 0.0,  cDim: '#00555c', cTip: '#00e6dc' },
+        { xNorm: 0.17, height: 34, phase: 0.95, cDim: '#0a5538', cTip: '#32ffa5' },
+        { xNorm: 0.30, height: 56, phase: 1.9,  cDim: '#00555c', cTip: '#00e6dc' },
+        { xNorm: 0.52, height: 30, phase: 2.85, cDim: '#0a5538', cTip: '#32ffa5' },
+        { xNorm: 0.71, height: 52, phase: 3.8,  cDim: '#00555c', cTip: '#00e6dc' },
+        { xNorm: 0.84, height: 38, phase: 4.75, cDim: '#0a5538', cTip: '#32ffa5' },
+        { xNorm: 0.92, height: 46, phase: 5.7,  cDim: '#00555c', cTip: '#00e6dc' },
+      ]
+    };
+
+    const rand = (a, b) => a + Math.random() * (b - a);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    function spawnFish(pIdx = -1) {
+      if (tank.fish.length >= 10) return;
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      const maxSpeed = rand(36, 54);
+      tank.fish.push({
+        x: rand(30, tank.w - 30),
+        y: rand(tank.waterY + 28, tank.h - 32),
+        vx: dir * maxSpeed * 0.7,
+        vy: rand(-8, 8),
+        maxSpeed,
+        size: rand(8.5, 13.5),
+        tailPhase: rand(0, Math.PI * 2),
+        wanderAngle: rand(0, Math.PI * 2),
+        happyTimer: 0,
+        spookTimer: 0,
+        paletteIdx: pIdx >= 0 ? (pIdx % PALETTES.length) : Math.floor(Math.random() * PALETTES.length)
+      });
+      document.getElementById('stFish').textContent = tank.fish.length;
+    }
+
+    function spawnBubble(x, y, radius) {
+      if (tank.bubbles.length >= 30) return;
+      tank.bubbles.push({ x, y, vy: rand(18, 34), radius, wobblePhase: rand(0, 6.28) });
+    }
+
+    function spawnRipple(x, y, maxRadius, color) {
+      if (tank.ripples.length >= 14) tank.ripples.shift();
+      tank.ripples.push({ x, y, radius: 2, maxRadius, color });
+    }
+
+    function spawnSparkles(x, y, count, color) {
+      for (let i = 0; i < count; i++) {
+        const a = rand(0, Math.PI * 2);
+        const s = rand(18, 56);
+        tank.sparkles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.28, 0.55), color });
+      }
+    }
+
+    function dropFood(count = 3, xNorm = 0.5, strength = 0.65) {
+      const sfx = { splash: true };
+      const baseX = clamp(xNorm, 0.12, 0.88) * tank.w;
+      const spread = 12 + strength * 24;
+      for (let i = 0; i < clamp(count, 1, 8); i++) {
+        tank.pellets.push({
+          x: clamp(baseX + rand(-spread, spread), 14, tank.w - 14),
+          y: rand(2, tank.waterY * 0.65),
+          vx: rand(-14, 14),
+          vy: rand(42, 68),
+          wobblePhase: rand(0, 6.28),
+          life: 14,
+          inWater: false
+        });
+      }
+      playSfx(sfx);
+    }
+
+    function startleFish() {
+      const cx = tank.w * 0.5, cy = tank.h * 0.55;
+      for (const f of tank.fish) {
+        let dx = f.x - cx + rand(-20, 20);
+        let dy = f.y - cy + rand(-20, 20);
+        const len = Math.hypot(dx, dy) || 1;
+        f.vx = (dx / len) * f.maxSpeed * 2.7;
+        f.vy = (dy / len) * f.maxSpeed * 2.2;
+        f.spookTimer = 1.5;
+      }
+      spawnRipple(tank.w * 0.5, tank.waterY, tank.w * 0.35, '#00dcff');
+      for (let i = 0; i < 6; i++) spawnBubble(rand(20, tank.w - 20), rand(tank.h * 0.4, tank.h - 12), rand(2, 4.2));
+      playSfx({ startle: true });
+    }
+
+    function setDisplayMode(m) {
+      displayMode = m;
+      const configs = [
+        { w: 320, h: 240, label: 'MODE 0: NORMAL 320×240 (一般直看)' },
+        { w: 240, h: 240, label: 'MODE 1: PRISM 30mm 240×240 (上下鏡像)' },
+        { w: 200, h: 200, label: 'MODE 2: PRISM 25mm 200×200 (HoloCubic)' },
+        { w: 240, h: 240, label: 'MODE 3: PRISM 30mm 240×240 (左右鏡像)' },
+      ];
+      const cfg = configs[m] || configs[0];
+      const sx = cfg.w / tank.w;
+      const sy = cfg.h / tank.h;
+      tank.w = cfg.w;
+      tank.h = cfg.h;
+      tank.waterY = cfg.h * 0.14;
+      tankCanvas.width = cfg.w;
+      tankCanvas.height = cfg.h;
+
+      for (const f of tank.fish) {
+        f.x = clamp(f.x * sx, 18, tank.w - 18);
+        f.y = clamp(f.y * sy, tank.waterY + 18, tank.h - 18);
+      }
+      document.getElementById('rawModeLabel').textContent = cfg.label;
+      document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', Number(b.dataset.mode) === m));
+    }
+
+    // Seed initial fish & bubbles
+    for (let i = 0; i < 6; i++) spawnFish(i);
+    for (let i = 0; i < 10; i++) spawnBubble(rand(14, tank.w - 14), rand(tank.waterY + 20, tank.h - 10), rand(1.5, 3.6));
+
+    function updateTank(dt) {
+      tank.time += dt;
+      const sfx = {};
+
+      if (Math.random() < dt * 1.2) {
+        const k = tank.kelp[Math.floor(Math.random() * tank.kelp.length)];
+        spawnBubble(k.xNorm * tank.w + rand(-6, 6), tank.h - 8, rand(1.4, 3.4));
+      }
+
+      // Pellets
+      for (let i = tank.pellets.length - 1; i >= 0; i--) {
+        const p = tank.pellets[i];
+        p.life -= dt;
+        if (p.life <= 0) { tank.pellets.splice(i, 1); continue; }
+        if (!p.inWater) {
+          p.vy += 120 * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          if (p.y >= tank.waterY) {
+            p.inWater = true;
+            p.vy *= 0.25;
+            p.vx *= 0.2;
+            spawnRipple(p.x, tank.waterY, 26, '#ffd250');
+            spawnBubble(p.x, tank.waterY + 4, 2.0);
+          }
+        } else {
+          p.wobblePhase += dt * 4.5;
+          p.vx += (Math.sin(p.wobblePhase) * 14 - p.vx) * dt * 2.5;
+          p.vy += (16 - p.vy) * dt * 2.2;
+          p.x = clamp(p.x + p.vx * dt, 10, tank.w - 10);
+          p.y = Math.min(tank.h - 8, p.y + p.vy * dt);
+        }
+      }
+
+      // Fish
+      for (const f of tank.fish) {
+        if (f.happyTimer > 0) f.happyTimer -= dt;
+        if (f.spookTimer > 0) f.spookTimer -= dt;
+
+        let targetIdx = -1, bestD2 = Infinity;
+        if (f.spookTimer <= 0) {
+          for (let i = 0; i < tank.pellets.length; i++) {
+            const p = tank.pellets[i];
+            if (!p.inWater) continue;
+            const d2 = (p.x - f.x) ** 2 + (p.y - f.y) ** 2;
+            if (d2 < bestD2) { bestD2 = d2; targetIdx = i; }
+          }
+        }
+
+        let ax = 0, ay = 0, curMax = f.maxSpeed;
+        if (f.spookTimer > 0) {
+          curMax = f.maxSpeed * 2.5;
+        } else if (targetIdx >= 0) {
+          const p = tank.pellets[targetIdx];
+          const dist = Math.sqrt(bestD2);
+          if (dist < f.size + 4) {
+            tank.pellets.splice(targetIdx, 1);
+            f.happyTimer = 1.4;
+            if (f.size < 16) f.size += 0.25;
+            tank.eatenCount++;
+            document.getElementById('stEaten').textContent = tank.eatenCount;
+            spawnSparkles(p.x, p.y, 7, '#ffe15a');
+            spawnBubble(f.x, f.y - 4, 2.5);
+            sfx.chomp = true;
+          } else {
+            curMax = f.maxSpeed * 1.65;
+            ax += ((p.x - f.x) / dist) * 150;
+            ay += ((p.y - f.y) / dist) * 150;
+          }
+        } else if (tank.curiousLevel > 0.25) {
+          const tx = tank.w * 0.5 + Math.sin(tank.time * 1.4 + f.tailPhase) * 28;
+          const ty = tank.h * 0.48 + Math.cos(tank.time * 1.1 + f.tailPhase) * 20;
+          ax += (tx - f.x) * 1.4 * tank.curiousLevel;
+          ay += (ty - f.y) * 1.4 * tank.curiousLevel;
+        } else {
+          f.wanderAngle += rand(-1.8, 1.8) * dt;
+          ax += Math.cos(f.wanderAngle) * 28;
+          ay += Math.sin(f.wanderAngle) * 14;
+        }
+
+        const marginX = 24, topY = tank.waterY + 18, botY = tank.h - 24;
+        if (f.x < marginX)          ax += (marginX - f.x) * 8;
+        if (f.x > tank.w - marginX) ax -= (f.x - (tank.w - marginX)) * 8;
+        if (f.y < topY)             ay += (topY - f.y) * 9;
+        if (f.y > botY)             ay -= (f.y - botY) * 9;
+
+        for (const other of tank.fish) {
+          if (other === f) continue;
+          const dx = f.x - other.x, dy = f.y - other.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 0.1 && d2 < 625) {
+            const d = Math.sqrt(d2);
+            const push = (25 - d) * 2.2;
+            ax += (dx / d) * push;
+            ay += (dy / d) * push;
+          }
+        }
+
+        f.vx += ax * dt;
+        f.vy += ay * dt;
+        const speed = Math.hypot(f.vx, f.vy);
+        if (speed > curMax) {
+          f.vx = (f.vx / speed) * curMax;
+          f.vy = (f.vy / speed) * curMax;
+        } else if (speed < 12 && targetIdx < 0) {
+          f.vx += (f.vx >= 0 ? 18 : -18) * dt;
+        }
+
+        f.x = clamp(f.x + f.vx * dt, 10, tank.w - 10);
+        f.y = clamp(f.y + f.vy * dt, tank.waterY + 8, tank.h - 10);
+        f.tailPhase += dt * (6 + speed * 0.22);
+      }
+
+      // Bubbles
+      for (let i = tank.bubbles.length - 1; i >= 0; i--) {
+        const b = tank.bubbles[i];
+        b.wobblePhase += dt * 4;
+        b.x += Math.sin(b.wobblePhase) * 8 * dt;
+        b.y -= b.vy * dt;
+        if (b.y <= tank.waterY) {
+          if (b.radius > 3.0) spawnRipple(b.x, tank.waterY, 12, '#3cdcff');
+          tank.bubbles.splice(i, 1);
+        }
+      }
+
+      // Ripples
+      for (let i = tank.ripples.length - 1; i >= 0; i--) {
+        const r = tank.ripples[i];
+        r.radius += dt * 48;
+        if (r.radius >= r.maxRadius) tank.ripples.splice(i, 1);
+      }
+
+      // Sparkles
+      for (let i = tank.sparkles.length - 1; i >= 0; i--) {
+        const s = tank.sparkles[i];
+        s.life -= dt;
+        if (s.life <= 0) { tank.sparkles.splice(i, 1); continue; }
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vx *= 0.94;
+        s.vy *= 0.94;
+      }
+
+      if (sfx.chomp) playSfx(sfx);
+    }
+
+    function renderTank() {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, tank.w, tank.h);
+
+      // Water surface
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#28d7ff';
+      ctx.shadowColor = '#00f0ff';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      for (let x = 0; x <= tank.w; x += 6) {
+        const wave = Math.sin(tank.time * 2.2 + x * 0.045) * 2.2 + Math.cos(tank.time * 1.4 - x * 0.025) * 1.2;
+        const y = tank.waterY + wave;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Kelp
+      for (const k of tank.kelp) {
+        const baseX = k.xNorm * tank.w, baseY = tank.h - 2;
+        const segs = 7, segH = k.height / segs;
+        let px = baseX, py = baseY;
+        for (let s = 1; s <= segs; s++) {
+          const ratio = s / segs;
+          const sway = Math.sin(tank.time * 1.9 + k.phase + ratio * 2.4) * (7 * ratio);
+          const nx = baseX + sway, ny = baseY - s * segH;
+          ctx.strokeStyle = s >= segs - 2 ? k.cTip : k.cDim;
+          ctx.lineWidth = s >= segs - 2 ? 1.6 : 2.1;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(nx, ny);
+          ctx.stroke();
+          px = nx; py = ny;
+        }
+        ctx.fillStyle = k.cTip;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Ripples
+      for (const r of tank.ripples) {
+        ctx.strokeStyle = r.color;
+        ctx.globalAlpha = clamp(1 - r.radius / r.maxRadius, 0.1, 1);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(r.x, r.y, r.radius, Math.max(1.2, r.radius * 0.28), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Pellets
+      for (const p of tank.pellets) {
+        ctx.fillStyle = 'rgba(255, 190, 30, 0.35)';
+        ctx.beginPath(); ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffe146';
+        ctx.beginPath(); ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Fish
+      for (const f of tank.fish) {
+        const pal = PALETTES[f.paletteIdx];
+        const dir = f.vx >= 0 ? 1 : -1;
+        const rx = f.size, ry = f.size * 0.56;
+        const wag = Math.sin(f.tailPhase) * (f.size * 0.36);
+
+        const tailBaseX = f.x - dir * rx * 0.85;
+        const tailTipX  = f.x - dir * rx * 1.75;
+        const tailTopY  = f.y - ry * 0.95 + wag;
+        const tailBotY  = f.y + ry * 0.95 + wag;
+
+        // Soft neon halo
+        ctx.fillStyle = pal.glow;
+        ctx.beginPath();
+        ctx.ellipse(f.x, f.y, rx + 3.5, ry + 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dorsal fin
+        ctx.fillStyle = pal.stripe;
+        ctx.beginPath();
+        ctx.moveTo(f.x + dir * rx * 0.1, f.y - ry * 0.8);
+        ctx.lineTo(f.x - dir * rx * 0.55, f.y - ry * 1.48);
+        ctx.lineTo(f.x - dir * rx * 0.65, f.y - ry * 0.55);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tail
+        ctx.fillStyle = pal.stripe;
+        ctx.beginPath();
+        ctx.moveTo(tailBaseX, f.y);
+        ctx.lineTo(tailTipX, tailTopY);
+        ctx.lineTo(tailTipX, tailBotY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Core body
+        ctx.fillStyle = pal.body;
+        ctx.beginPath();
+        ctx.ellipse(f.x, f.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Neon stripe
+        ctx.strokeStyle = pal.stripe;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(f.x - dir * rx * 0.12, f.y - ry * 0.68);
+        ctx.lineTo(f.x - dir * rx * 0.12, f.y + ry * 0.68);
+        ctx.stroke();
+
+        // Happy ring
+        if (f.happyTimer > 0) {
+          ctx.strokeStyle = '#fff08c';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.ellipse(f.x, f.y, rx + 4, ry + 4, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Eye
+        const eyeX = f.x + dir * rx * 0.48;
+        const eyeY = f.y - ry * 0.22;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(eyeX, eyeY, 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#000000';
+        ctx.beginPath(); ctx.arc(eyeX + dir * 0.9, eyeY, 1.0, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Bubbles
+      for (const b of tank.bubbles) {
+        ctx.strokeStyle = '#4be1ff';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      // Sparkles
+      for (const s of tank.sparkles) {
+        ctx.fillStyle = s.color;
+        ctx.fillRect(s.x, s.y, 2, 2);
+      }
+
+      // Subtle BLE indicator dot
+      ctx.fillStyle = '#00ffbe';
+      ctx.beginPath(); ctx.arc(tank.w - 8, 8, 2, 0, Math.PI * 2); ctx.fill();
+
+      // 1) Blit upright floating hologram to 3D Prism Cube canvas
+      holoCtx.clearRect(0, 0, holoCanvas.width, holoCanvas.height);
+      holoCtx.drawImage(tankCanvas, 0, 0, tank.w, tank.h, 0, 0, holoCanvas.width, holoCanvas.height);
+
+      // 2) Blit exact CoreS3-Lite raw screen (including mirror flips & square prism crop!)
+      rawCtx.fillStyle = '#000000';
+      rawCtx.fillRect(0, 0, 320, 240);
+      const offX = Math.floor((320 - tank.w) / 2);
+      const offY = Math.floor((240 - tank.h) / 2);
+
+      rawCtx.save();
+      rawCtx.translate(offX + tank.w / 2, offY + tank.h / 2);
+      if (displayMode === 1 || displayMode === 2) rawCtx.scale(1, -1); // Flip Y for Beam Splitter Cube
+      if (displayMode === 3) rawCtx.scale(-1, 1);                      // Flip X alternate
+      rawCtx.drawImage(tankCanvas, -tank.w / 2, -tank.h / 2);
+      rawCtx.restore();
+
+      if (displayMode !== 0) {
+        rawCtx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+        rawCtx.setLineDash([4, 4]);
+        rawCtx.strokeRect(offX, offY, tank.w, tank.h);
+        rawCtx.setLineDash([]);
+      }
+    }
+
+    // Main loop
+    let lastTs = performance.now();
+    let fpsFrames = 0, fpsLast = lastTs;
+    function frame(ts) {
+      const dt = Math.min(0.05, (ts - lastTs) / 1000);
+      lastTs = ts;
+      updateTank(dt);
+      renderTank();
+
+      fpsFrames++;
+      if (ts - fpsLast >= 500) {
+        document.getElementById('stFps').textContent = Math.round((fpsFrames * 1000) / (ts - fpsLast));
+        fpsFrames = 0;
+        fpsLast = ts;
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    // =========================================================================
+    // UI Interactions & BroadcastChannel Sync with feeder.html
+    // =========================================================================
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const isHolo = btn.dataset.view === 'holo';
+        document.getElementById('holoView').style.display = isHolo ? 'flex' : 'none';
+        document.getElementById('rawView').style.display  = isHolo ? 'none' : 'flex';
+      });
+    });
+
+    document.getElementById('prismBox').addEventListener('click', (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const xNorm = (e.clientX - rect.left) / rect.width;
+      dropFood(3, xNorm, 0.65);
+    });
+    rawCanvas.addEventListener('click', (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const xNorm = (e.clientX - rect.left) / rect.width;
+      dropFood(3, xNorm, 0.65);
+    });
+
+    const simBottle = document.getElementById('simBottle');
+    const simTilt   = document.getElementById('simTilt');
+    let lastSliderPour = 0;
+
+    function doFeedAnim() {
+      simBottle.style.transform = 'rotate(-115deg)';
+      dropFood(4, 0.25 + Math.random() * 0.5, 0.8);
+      setTimeout(() => { simBottle.style.transform = `rotate(${simTilt.value}deg)`; }, 240);
+    }
+
+    document.getElementById('btnFeed').addEventListener('click', doFeedAnim);
+    simBottle.addEventListener('click', doFeedAnim);
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') { e.preventDefault(); doFeedAnim(); }
+    });
+
+    simTilt.addEventListener('input', () => {
+      const deg = Number(simTilt.value);
+      document.getElementById('angleVal').textContent = `${deg}°`;
+      simBottle.style.transform = `rotate(${deg}deg)`;
+      const now = performance.now();
+      if (Math.abs(deg) > 65 && now - lastSliderPour > 360) {
+        lastSliderPour = now;
+        dropFood(2, 0.5 + (deg / 130) * 0.3, Math.abs(deg) / 130);
+      }
+    });
+
+    document.getElementById('btnKnock').addEventListener('click', startleFish);
+    document.getElementById('btnAddFish').addEventListener('click', () => spawnFish());
+
+    // LTR-553ALS Proximity Slider
+    let lastProxSpook = 0;
+    document.getElementById('proxSlider').addEventListener('input', (e) => {
+      const ps = Number(e.target.value);
+      const txt = document.getElementById('proxText');
+      if (ps > 1100) {
+        txt.textContent = `貼太近嚇跑！(${ps})`;
+        const now = performance.now();
+        if (now - lastProxSpook > 1800) { lastProxSpook = now; startleFish(); }
+      } else if (ps > 120) {
+        const c = clamp((ps - 120) / 700, 0, 1);
+        tank.curiousLevel = c;
+        txt.textContent = `好奇靠近中 (${ps})`;
+      } else {
+        tank.curiousLevel = 0;
+        txt.textContent = `遠離 (${ps})`;
+      }
+    });
+
+    document.querySelectorAll('[data-mode]').forEach(btn => {
+      btn.addEventListener('click', () => setDisplayMode(Number(btn.dataset.mode)));
+    });
+
+    document.getElementById('btnSound').addEventListener('click', (e) => {
+      soundEnabled = !soundEnabled;
+      e.target.classList.toggle('active', soundEnabled);
+      e.target.textContent = `🔊 喇叭音效（1W Speaker 模擬）：${soundEnabled ? '開啟' : '靜音'}`;
+    });
+
+    // Listen for live commands from feeder.html opened in another tab!
+    if ('BroadcastChannel' in window) {
+      const ch = new BroadcastChannel('holo-aquarium-sim');
+      ch.onmessage = (ev) => {
+        const cmd = ev.data && ev.data.cmd;
+        if (!cmd) return;
+        if (cmd.startsWith('FEED')) {
+          const parts = cmd.split(':');
+          dropFood(Number(parts[1] || 3), Number(parts[2] || 50) / 100, Number(parts[3] || 65) / 100);
+        } else if (cmd === 'TAP') {
+          startleFish();
+        } else if (cmd === 'ADD_FISH') {
+          spawnFish();
+        } else if (cmd.startsWith('MODE:')) {
+          setDisplayMode(Number(cmd.split(':')[1] || 0));
+        } else if (cmd.startsWith('SOUND:')) {
+          soundEnabled = cmd.split(':')[1] !== '0';
+          const btn = document.getElementById('btnSound');
+          btn.classList.toggle('active', soundEnabled);
+          btn.textContent = `🔊 喇叭音效（1W Speaker 模擬）：${soundEnabled ? '開啟' : '靜音'}`;
+        }
+      };
+    }
+  </script>
+</body>
+</html>

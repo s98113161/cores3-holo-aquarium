@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HoloAquarium 藍牙傾斜飼料罐</title>
+  <style>
+    :root {
+      --bg: #050811;
+      --card: rgba(15, 24, 42, 0.78);
+      --border: rgba(0, 240, 255, 0.22);
+      --cyan: #00f0ff;
+      --gold: #ffcf4a;
+      --pink: #ff3cc7;
+      --mint: #3effa2;
+      --text: #e6f4ff;
+      --muted: #7f97b5;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      background: radial-gradient(circle at 50% 0%, #0b1c36 0%, var(--bg) 62%);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 16px 14px 36px;
+    }
+    .app {
+      width: 100%;
+      max-width: 430px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 2px;
+    }
+    .title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(255,255,255,0.06);
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .badge.connected {
+      border-color: rgba(62, 255, 162, 0.5);
+      background: rgba(62, 255, 162, 0.12);
+      color: var(--mint);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px;
+      backdrop-filter: blur(12px);
+    }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      border: 1px solid rgba(0, 240, 255, 0.35);
+      background: rgba(0, 240, 255, 0.12);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.15s ease;
+    }
+    button:active { transform: scale(0.96); }
+    button.primary {
+      background: linear-gradient(135deg, rgba(0, 240, 255, 0.3), rgba(62, 255, 162, 0.25));
+      border-color: var(--cyan);
+      box-shadow: 0 0 18px rgba(0, 240, 255, 0.22);
+    }
+    button.gold {
+      background: linear-gradient(135deg, rgba(255, 207, 74, 0.28), rgba(255, 120, 40, 0.24));
+      border-color: var(--gold);
+      color: #fff6d6;
+    }
+    button.ghost {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: rgba(255, 255, 255, 0.14);
+      font-size: 0.84rem;
+      padding: 10px 8px;
+    }
+    button.ghost.active {
+      border-color: var(--cyan);
+      background: rgba(0, 240, 255, 0.2);
+      color: #ffffff;
+    }
+
+    /* Interactive Feeder Stage */
+    .stage {
+      position: relative;
+      height: 250px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border-radius: 14px;
+      background: radial-gradient(circle at 50% 45%, rgba(0, 240, 255, 0.1), rgba(0,0,0,0.45) 75%);
+      border: 1px dashed rgba(0, 240, 255, 0.22);
+      cursor: pointer;
+      user-select: none;
+    }
+    .bottle-wrap {
+      width: 96px;
+      height: 146px;
+      position: relative;
+      transition: transform 0.08s linear;
+      transform-origin: 50% 50%;
+    }
+    .bottle-cap {
+      width: 56px;
+      height: 22px;
+      margin: 0 auto;
+      border-radius: 8px 8px 3px 3px;
+      background: linear-gradient(180deg, #ffde7a, #d89014);
+      box-shadow: 0 0 14px rgba(255, 207, 74, 0.45);
+      position: relative;
+    }
+    .bottle-cap::after {
+      content: "";
+      position: absolute;
+      inset: 4px 10px;
+      border-top: 2px dotted rgba(60, 30, 0, 0.65);
+    }
+    .bottle-body {
+      width: 84px;
+      height: 118px;
+      margin: 2px auto 0;
+      border-radius: 16px 16px 20px 20px;
+      border: 2px solid rgba(0, 240, 255, 0.65);
+      background: linear-gradient(180deg, rgba(0, 240, 255, 0.08) 0%, rgba(255, 195, 55, 0.35) 55%, rgba(255, 150, 25, 0.6) 100%);
+      box-shadow: inset 0 0 18px rgba(0, 240, 255, 0.22), 0 0 24px rgba(0, 240, 255, 0.16);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .bottle-label {
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: #fff7d6;
+      text-shadow: 0 0 8px rgba(255, 207, 74, 0.8);
+    }
+    .bottle-sub {
+      font-size: 0.66rem;
+      color: rgba(255, 255, 255, 0.75);
+    }
+    .pellet-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .falling-pellet {
+      position: absolute;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--gold);
+      box-shadow: 0 0 10px var(--gold);
+      animation: dropPellet 0.65s ease-in forwards;
+    }
+    @keyframes dropPellet {
+      0%   { opacity: 1; transform: translate(0, 0) scale(1); }
+      100% { opacity: 0; transform: translate(var(--dx, 0px), 125px) scale(0.7); }
+    }
+    .stage-hint {
+      position: absolute;
+      bottom: 10px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+      text-align: center;
+    }
+    .metric {
+      background: rgba(0, 0, 0, 0.32);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 8px 4px;
+    }
+    .metric .k { font-size: 0.68rem; color: var(--muted); }
+    .metric .v { font-size: 0.96rem; font-weight: 700; color: var(--cyan); margin-top: 2px; }
+
+    .slider-box {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--cyan);
+    }
+
+    .section-title {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 10px;
+      letter-spacing: 0.5px;
+    }
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .action-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.74rem;
+      color: #9bc3e8;
+      background: rgba(0, 0, 0, 0.42);
+      border-radius: 10px;
+      padding: 10px;
+      max-height: 92px;
+      overflow-y: auto;
+      line-height: 1.45;
+    }
+    .tip {
+      font-size: 0.76rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .tip b { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="title">🐠 HoloAquarium 飼料罐</div>
+      <div id="bleBadge" class="badge"><span class="dot"></span><span id="bleText">未連線</span></div>
+    </div>
+
+    <!-- Connection & Sensor Activation -->
+    <div class="card">
+      <div class="btn-row">
+        <button id="btnConnect" class="primary">📶 連線魚缸 BLE</button>
+        <button id="btnSensor">🧭 啟用傾斜感應</button>
+      </div>
+      <div class="tip" style="margin-top:10px;">
+        <b>iPhone 使用方式：</b>請用免費 App <b>Bluefy</b> 瀏覽器開啟此網頁（HTTPS），先點「連線魚缸 BLE」選 <code>HoloAquarium-S3</code>，再點「啟用傾斜感應」。若傾斜權限被擋，也可以直接<b>點擊飼料罐</b>或拉動下方角度滑桿！
+      </div>
+    </div>
+
+    <!-- Interactive Bottle -->
+    <div class="card">
+      <div id="stage" class="stage" title="點一下直接倒飼料">
+        <div id="pelletLayer" class="pellet-layer"></div>
+        <div id="bottle" class="bottle-wrap">
+          <div class="bottle-cap"></div>
+          <div class="bottle-body">
+            <div class="bottle-label">NEON FOOD</div>
+            <div class="bottle-sub">傾斜 / 搖晃 / 點擊</div>
+          </div>
+        </div>
+        <div class="stage-hint" id="stageHint">把手機像飼料罐一樣傾斜超過 45° 並輕搖！</div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric"><div class="k">傾斜角</div><div class="v" id="valTilt">0°</div></div>
+        <div class="metric"><div class="k">搖晃力道</div><div class="v" id="valShake">0.0</div></div>
+        <div class="metric"><div class="k">已倒次數</div><div class="v" id="valCount">0</div></div>
+      </div>
+
+      <div class="slider-box">
+        <div class="slider-label">
+          <span>手動模擬傾斜角度（無陀螺儀時備援）</span>
+          <span id="simAngleText">0°</span>
+        </div>
+        <input id="tiltSlider" type="range" min="-135" max="135" value="0" />
+      </div>
+
+      <button id="btnPourNow" class="gold" style="width:100%; margin-top:10px;">✨ 馬上搖一下倒飼料</button>
+    </div>
+
+    <!-- Remote Aquarium Controls -->
+    <div class="card">
+      <div class="section-title">🧊 分光稜鏡顯示模式（遠端切換，不用碰魚缸）</div>
+      <div class="mode-grid">
+        <button class="ghost active" data-mode="0">一般直看 320×240</button>
+        <button class="ghost" data-mode="1">30mm 稜鏡 (上下鏡像)</button>
+        <button class="ghost" data-mode="2">25mm 稜鏡 (HoloCubic)</button>
+        <button class="ghost" data-mode="3">30mm 稜鏡 (左右鏡像)</button>
+      </div>
+
+      <div class="action-grid">
+        <button id="btnTap" class="ghost">✊ 敲魚缸</button>
+        <button id="btnAddFish" class="ghost">🐟 +1 條魚</button>
+        <button id="btnSound" class="ghost active">🔊 音效:開</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">📡 傳送紀錄（同時支援同步本機模擬器）</div>
+      <div id="logBox" class="log">準備就緒。你可以先點上方飼料罐測試！</div>
+    </div>
+  </div>
+
+  <script>
+    const BLE_DEVICE_NAME   = 'HoloAquarium-S3';
+    const BLE_SERVICE_UUID  = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    const BLE_CMD_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+
+    let bleDevice = null;
+    let bleChar = null;
+    let sensorEnabled = false;
+    let soundOn = true;
+    let feedTotal = 0;
+    let lastPourAt = 0;
+    let currentTiltDeg = 0;
+    let currentRollNorm = 50;
+    let currentShake = 0;
+
+    // BroadcastChannel allows feeding simulator.html opened in another tab on the same PC!
+    const simChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('holo-aquarium-sim') : null;
+
+    const elBleBadge = document.getElementById('bleBadge');
+    const elBleText  = document.getElementById('bleText');
+    const elBottle   = document.getElementById('bottle');
+    const elPellets  = document.getElementById('pelletLayer');
+    const elTilt     = document.getElementById('valTilt');
+    const elShake    = document.getElementById('valShake');
+    const elCount    = document.getElementById('valCount');
+    const elLog      = document.getElementById('logBox');
+    const elSlider   = document.getElementById('tiltSlider');
+    const elSimAngle = document.getElementById('simAngleText');
+
+    function log(msg) {
+      const t = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+      elLog.textContent = `[${t}] ${msg}\n` + elLog.textContent.slice(0, 900);
+    }
+
+    function setConnected(ok, label) {
+      elBleBadge.classList.toggle('connected', ok);
+      elBleText.textContent = label;
+    }
+
+    // Send ASCII command to CoreS3-Lite BLE & local simulator channel
+    async function sendCommand(cmd) {
+      if (simChannel) {
+        simChannel.postMessage({ cmd });
+      }
+      if (!bleChar) return;
+      try {
+        const bytes = new TextEncoder().encode(cmd);
+        if (bleChar.writeValueWithoutResponse) {
+          await bleChar.writeValueWithoutResponse(bytes);
+        } else {
+          await bleChar.writeValue(bytes);
+        }
+      } catch (err) {
+        log(`BLE 傳送失敗: ${err.message || err}`);
+      }
+    }
+
+    function animateBottlePellets(count) {
+      for (let i = 0; i < count; i++) {
+        const p = document.createElement('div');
+        p.className = 'falling-pellet';
+        const offsetX = (Math.random() - 0.5) * 34;
+        p.style.left = `calc(50% + ${offsetX}px)`;
+        p.style.top = '96px';
+        p.style.setProperty('--dx', `${(Math.random() - 0.5) * 44}px`);
+        p.style.animationDelay = `${i * 55}ms`;
+        elPellets.appendChild(p);
+        setTimeout(() => p.remove(), 800);
+      }
+    }
+
+    function triggerPour(count = 3, xNorm = 50, strength = 65, source = '手動') {
+      const now = performance.now();
+      if (now - lastPourAt < 340) return;
+      lastPourAt = now;
+
+      count = Math.max(1, Math.min(8, Math.round(count)));
+      xNorm = Math.max(10, Math.min(90, Math.round(xNorm)));
+      strength = Math.max(15, Math.min(100, Math.round(strength)));
+
+      feedTotal++;
+      elCount.textContent = feedTotal;
+      animateBottlePellets(count);
+      if (navigator.vibrate) navigator.vibrate(25);
+
+      const cmd = `FEED:${count}:${xNorm}:${strength}`;
+      sendCommand(cmd);
+      log(`${source}倒出 ${count} 顆飼料 (${cmd})`);
+    }
+
+    // 1. Connect BLE
+    document.getElementById('btnConnect').addEventListener('click', async () => {
+      if (!navigator.bluetooth) {
+        log('此瀏覽器不支援 Web Bluetooth。iPhone 請改用 App Store 的 Bluefy 開啟此頁！');
+        alert('此瀏覽器不支援 Web Bluetooth。\n\niPhone 請安裝免費的「Bluefy」瀏覽器來開啟此網頁！');
+        return;
+      }
+      try {
+        setConnected(false, '搜尋中...');
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ name: BLE_DEVICE_NAME }, { services: [BLE_SERVICE_UUID] }],
+          optionalServices: [BLE_SERVICE_UUID]
+        });
+        bleDevice.addEventListener('gattserverdisconnected', () => {
+          bleChar = null;
+          setConnected(false, '已斷線');
+          log('魚缸 BLE 已斷線');
+        });
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+        bleChar = await service.getCharacteristic(BLE_CMD_CHAR_UUID);
+        setConnected(true, '已連線 S3');
+        log(`已連線至 ${bleDevice.name || BLE_DEVICE_NAME}`);
+      } catch (err) {
+        setConnected(false, '未連線');
+        log(`連線取消或失敗: ${err.message || err}`);
+      }
+    });
+
+    // 2. Enable iOS / Android Gyroscope & Accelerometer
+    document.getElementById('btnSensor').addEventListener('click', async () => {
+      try {
+        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+          const res = await DeviceMotionEvent.requestPermission();
+          if (res !== 'granted') throw new Error('動態感測權限被拒絕');
+        }
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          const res2 = await DeviceOrientationEvent.requestPermission();
+          if (res2 !== 'granted') throw new Error('方向感測權限被拒絕');
+        }
+        startMotionListeners();
+      } catch (err) {
+        log(`無法取得陀螺儀權限 (${err.message})，請改用點擊飼料罐或滑桿！`);
+        alert('無法取得手機傾斜權限（部分 iOS 瀏覽器會限制），可以直接點飼料罐或拉動滑桿倒飼料喔！');
+      }
+    });
+
+    function startMotionListeners() {
+      if (sensorEnabled) return;
+      sensorEnabled = true;
+      document.getElementById('btnSensor').textContent = '✅ 傾斜感應運作中';
+      log('傾斜與搖晃感測器已啟動！將手機傾斜超過 45° 並輕搖試試。');
+
+      window.addEventListener('deviceorientation', (e) => {
+        // gamma: left-right tilt (-90..90), beta: front-back tilt (-180..180)
+        const gamma = e.gamma || 0;
+        const beta = e.beta || 0;
+
+        // Pouring gesture: tilt sideways (gamma) or tip top forward (beta < 20 or beta > 120)
+        const sideTilt = gamma;
+        const forwardPour = beta < 15 ? (45 - beta) : 0;
+        const effectiveTilt = Math.abs(sideTilt) > Math.abs(forwardPour) ? sideTilt : forwardPour;
+
+        currentTiltDeg = Math.max(-135, Math.min(135, effectiveTilt * 1.35));
+        currentRollNorm = Math.max(15, Math.min(85, 50 + (gamma / 90) * 35));
+
+        elTilt.textContent = `${Math.round(Math.abs(currentTiltDeg))}°`;
+        elBottle.style.transform = `rotate(${currentTiltDeg}deg)`;
+
+        // Sustained steep tilt slowly drops pellets
+        if (Math.abs(currentTiltDeg) > 68) {
+          triggerPour(2, currentRollNorm, Math.min(100, Math.abs(currentTiltDeg)), '傾斜');
+        }
+      });
+
+      window.addEventListener('devicemotion', (e) => {
+        const acc = e.acceleration || e.accelerationIncludingGravity;
+        if (!acc) return;
+        const ax = acc.x || 0, ay = acc.y || 0, az = acc.z || 0;
+        const mag = e.acceleration
+          ? Math.sqrt(ax * ax + ay * ay + az * az)
+          : Math.abs(Math.sqrt(ax * ax + ay * ay + az * az) - 9.8);
+
+        currentShake = currentShake * 0.6 + mag * 0.4;
+        elShake.textContent = currentShake.toFixed(1);
+
+        // Tilted (> 38 deg) + shake impulse -> pour food!
+        if (Math.abs(currentTiltDeg) > 38 && mag > 3.8) {
+          const count = Math.min(6, Math.max(2, Math.floor(mag / 2.2)));
+          triggerPour(count, currentRollNorm, Math.min(100, mag * 12), '搖晃');
+        }
+      });
+    }
+
+    // 3. Fallback slider & tap controls
+    elSlider.addEventListener('input', () => {
+      const deg = Number(elSlider.value);
+      currentTiltDeg = deg;
+      elSimAngle.textContent = `${deg}°`;
+      elTilt.textContent = `${Math.abs(deg)}°`;
+      elBottle.style.transform = `rotate(${deg}deg)`;
+      if (Math.abs(deg) > 65) {
+        const xNorm = 50 + (deg / 135) * 28;
+        triggerPour(2, xNorm, Math.min(100, Math.abs(deg)), '滑桿傾斜');
+      }
+    });
+
+    document.getElementById('stage').addEventListener('click', () => {
+      elBottle.style.transform = 'rotate(115deg)';
+      triggerPour(3, 30 + Math.random() * 40, 70, '點擊');
+      setTimeout(() => { elBottle.style.transform = `rotate(${Number(elSlider.value)}deg)`; }, 260);
+    });
+
+    document.getElementById('btnPourNow').addEventListener('click', () => {
+      elBottle.style.transform = 'rotate(-118deg)';
+      triggerPour(4, 30 + Math.random() * 40, 82, '按鈕');
+      setTimeout(() => { elBottle.style.transform = `rotate(${Number(elSlider.value)}deg)`; }, 280);
+    });
+
+    // 4. Mode & Aquarium remote buttons
+    document.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-mode]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const m = btn.dataset.mode;
+        sendCommand(`MODE:${m}`);
+        log(`切換顯示模式 -> MODE:${m}`);
+      });
+    });
+
+    document.getElementById('btnTap').addEventListener('click', () => {
+      sendCommand('TAP');
+      log('發送指令: TAP (敲魚缸)');
+    });
+
+    document.getElementById('btnAddFish').addEventListener('click', () => {
+      sendCommand('ADD_FISH');
+      log('發送指令: ADD_FISH (+1 條霓虹魚)');
+    });
+
+    document.getElementById('btnSound').addEventListener('click', (e) => {
+      soundOn = !soundOn;
+      e.target.textContent = soundOn ? '🔊 音效:開' : '🔇 音效:關';
+      e.target.classList.toggle('active', soundOn);
+      sendCommand(`SOUND:${soundOn ? 1 : 0}`);
+      log(`切換音效 -> ${soundOn ? '開' : '關'}`);
+    });
+  </script>
+</body>
+</html>
