@@ -86,7 +86,7 @@
         </div>
         <div class="adjust">
           <div class="range-label"><label for="angle">瓶身角度</label><output id="degrees" for="angle">0°</output></div>
-          <input id="angle" type="range" min="-135" max="135" step="1" value="0">
+          <input id="angle" type="range" min="-160" max="160" step="1" value="0">
           <button id="pour">撒飼料</button>
         </div>
       </section>
@@ -231,7 +231,10 @@
     const rad = Math.PI / 180;
     let width, height, dpr, cx, cy, scale, floor;
     let angle = 0, velocity = 0, manual = 0, sensorAngle = 0, rawTilt = 0;
-    let jolt = 0, joltVelocity = 0, energy = 0, flickTime = 0, flickSide = 1;
+    const flickDuration = 1.65;
+    let energy = 0, flickTime = 0, flickSide = 1;
+    let joltX = 0, joltY = 0, joltVx = 0, joltVy = 0;
+    let wristKickX = 0, wristKickY = 0, twist = 0;
     let sensing = false, drag = null, sliding = false;
 
     function orientation(e) {
@@ -240,7 +243,7 @@
       const screenAngle = (window.screen.orientation?.angle ?? window.orientation ?? 0) * rad;
       const gx = Math.sin(gamma) * Math.cos(beta), gy = Math.sin(beta);
       const side = gx * Math.cos(screenAngle) + gy * Math.sin(screenAngle);
-      rawTilt = clamp(Math.atan2(side, Math.cos(beta) * Math.cos(gamma)) / rad, -135, 135);
+      rawTilt = clamp(Math.atan2(side, Math.cos(beta) * Math.cos(gamma)) / rad, -160, 160);
     }
 
     let lastShake = -Infinity;
@@ -252,8 +255,9 @@
       if (kick < 3.4 || performance.now() - lastShake < 100) return;
       lastShake = performance.now();
       energy = clamp(energy + kick * .052, 0, 1);
-      joltVelocity -= 70 * energy;
-      velocity += (angle < 0 ? -1 : 1) * energy * 1.2;
+      wristKickX -= 265 * energy * Math.sin(angle);
+      wristKickY += 95 * energy;
+      twist += (angle < 0 ? -1 : 1) * energy * 1.2;
     }
 
     function setSensor(on) {
@@ -279,9 +283,7 @@
 
     function flick() {
       flickSide = angle < -0.05 ? -1 : 1;
-      flickTime = .68;
-      energy = Math.max(energy, .36);
-      joltVelocity -= 32;
+      flickTime = flickDuration;
     }
     $('pour').onclick = flick;
     slider.oninput = () => {
@@ -301,7 +303,7 @@
     canvas.onpointerdown = e => {
       if (drag || e.button !== 0) return;
       const rect = canvas.getBoundingClientRect();
-      const x = (e.clientX - rect.left - cx) / scale, y = (e.clientY - rect.top - cy) / scale - jolt;
+      const x = (e.clientX - rect.left - cx) / scale - joltX, y = (e.clientY - rect.top - cy) / scale - joltY;
       const localX = x * Math.cos(angle) + y * Math.sin(angle);
       const localY = y * Math.cos(angle) - x * Math.sin(angle);
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: angle / rad, target: angle / rad,
@@ -314,7 +316,7 @@
       if (Math.hypot(dx, dy) > 4) drag.moved = true;
       if (drag.moved) {
         flickTime = 0;
-        drag.target = clamp(drag.start + dx * 1.45 / scale, -135, 135);
+        drag.target = clamp(drag.start + dx * 1.45 / scale, -160, 160);
       }
     };
     function release(e) {
@@ -324,19 +326,23 @@
     }
     canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = release;
 
-    // Bottle-local coordinates. The cap artwork and emitter use the same apertures.
-    const holes = [{ x: -12, y: -80 }, { x: 0, y: -82 }, { x: 12, y: -80 }];
+    // Glass, cap bores and grains share bottle-local coordinates.
+    const holes = [-12, 0, 12].map(x => ({ x, y: x === 0 ? -82 : -80, delay: 0 }));
+    const boreRadius = 5.2;
+    // Two cubic Bézier walls with linear y and smoothstep x, also used for contacts.
+    const shoulderTop = -57, shoulderBase = -5, neck = 18, body = 41;
+    const third = (shoulderBase - shoulderTop) / 3;
     const glass = new Path2D();
-    glass.moveTo(-22, -64);
-    glass.lineTo(-22, -56);
-    glass.bezierCurveTo(-22, -46, -41, -48, -41, -29);
+    glass.moveTo(-neck, -64);
+    glass.lineTo(-neck, shoulderTop);
+    glass.bezierCurveTo(-neck, shoulderTop + third, -body, shoulderBase - third, -body, shoulderBase);
     glass.lineTo(-41, 55);
     glass.bezierCurveTo(-41, 69, -38, 75, -26, 76);
     glass.quadraticCurveTo(0, 79, 26, 76);
     glass.bezierCurveTo(38, 75, 41, 69, 41, 55);
-    glass.lineTo(41, -29);
-    glass.bezierCurveTo(41, -48, 22, -46, 22, -56);
-    glass.lineTo(22, -64);
+    glass.lineTo(body, shoulderBase);
+    glass.bezierCurveTo(body, shoulderBase - third, neck, shoulderTop + third, neck, shoulderTop);
+    glass.lineTo(neck, -64);
     glass.closePath();
 
     function ellipse(g, x, y, rx, ry, color) {
@@ -361,6 +367,8 @@
         g.fillStyle = gradient(g, -42, 42, [[0, '#70968b'], [.08, '#3e6c61'], [.24, '#688d80'],
           [.55, '#486f61'], [.86, '#355d52'], [1, '#91aea0']]);
         g.globalAlpha = .75; g.fill(glass);
+        g.globalAlpha = 1;
+        for (const h of holes) ellipse(g, h.x, h.y, boreRadius + .5, 2.6, '#494735');
         return layer;
       }
       g.strokeStyle = '#b5cbb6'; g.lineWidth = 1.3; g.stroke(glass);
@@ -392,8 +400,11 @@
       ellipse(g, 0, -80, 27, 6.1, '#b89b63');
       ellipse(g, 0, -80.7, 25.7, 4.9, '#ebd9a3');
       for (const h of holes) {
-        ellipse(g, h.x, h.y + .65, 2.65, 1.55, '#fff0bd');
-        ellipse(g, h.x, h.y, 2.6, 1.35, '#494735');
+        ellipse(g, h.x, h.y + .65, boreRadius + .2, 2.45, '#fff0bd');
+        // Cut through the front layer so an approaching grain shows inside the hole.
+        g.globalCompositeOperation = 'destination-out';
+        ellipse(g, h.x, h.y, boreRadius, 2.1, '#000');
+        g.globalCompositeOperation = 'source-over';
       }
       return layer;
     }
@@ -428,23 +439,71 @@
     sizeStage();
     new ResizeObserver(sizeStage).observe(canvas);
 
-    // A small bed of contacting grains. Gravity is resolved in the rotating glass frame.
-    const grains = Array.from({ length: 100 }, (_, i) => {
-      const x = -30 + (i % 10) * 6.5 + Math.random();
-      const y = 65 - Math.floor(i / 10) * 6.3;
-      return { x, y, px: x, py: y, r: 2.9 + Math.random() * .8, tile: Math.floor(Math.random() * feedColors.length) };
+    const capacity = 125;
+    function newGrain(x, y) {
+      return { x, y, px: x, py: y, r: 3.65 + Math.random() * .65,
+        tile: Math.floor(Math.random() * feedColors.length), rotation: Math.random() * Math.PI };
+    }
+    const grains = Array.from({ length: capacity }, (_, i) => {
+      const row = Math.floor(i / 10);
+      return newGrain(-35 + (i % 10) * 7.6 + (row % 2) * 2, 69 - row * 7);
     });
+    let refilling = false, refillDelay = 0;
+    function refill(dt) {
+      if (Math.abs(angle) > 25 * rad) return;
+      if (grains.length < 28) refilling = true;
+      if (!refilling) return;
+      refillDelay -= dt;
+      if (refillDelay > 0) return;
+      refillDelay = .075;
+      const g = newGrain((Math.random() - .5) * 23, -57);
+      if (grains.some(p => Math.hypot(g.x - p.x, g.y - p.y) < g.r + p.r)) return;
+      grains.push(g);
+      refilling = grains.length < capacity;
+    }
 
-    function settle(dt, sin, cos, angularAccel) {
-      for (const grain of grains) {
-        const x = grain.x, y = grain.y;
-        const ax = 640 * sin + angularAccel * y + velocity * velocity * x;
-        const ay = 640 * cos - angularAccel * x + velocity * velocity * y;
-        grain.x += .974 * (x - grain.px) + ax * dt * dt;
-        grain.y += .974 * (y - grain.py) + ay * dt * dt;
-        grain.px = x; grain.py = y;
+    // Project penetration along the wall normal so gravity can slide a grain along it.
+    function sideContact(g, center, halfWidth, slope) {
+      const offset = g.x - center;
+      const normalSq = 1 + slope * slope;
+      const overlap = Math.abs(offset) - halfWidth + g.r * Math.sqrt(normalSq);
+      if (overlap <= 0) return;
+      const correction = overlap / normalSq;
+      g.x -= Math.sign(offset) * correction;
+      g.y += slope * correction;
+    }
+
+    function nearestHole(x) {
+      return x < holes[0].x / 2 ? holes[0] : x > holes[2].x / 2 ? holes[2] : holes[1];
+    }
+
+    function confine(g) {
+      g.y = Math.min(g.y, 75 - g.r);
+      const t = clamp((g.y - shoulderTop) / (shoulderBase - shoulderTop), 0, 1);
+      const wall = neck + (body - neck) * t * t * (3 - 2 * t);
+      const slope = (body - neck) * 6 * t * (1 - t) / (shoulderBase - shoulderTop);
+      const heel = Math.max(0, g.y - 55) / 21;
+      sideContact(g, 0, wall - 11 * heel * heel, slope - 22 * heel / 21);
+      if (g.y < -65) {
+        // The dividers taper from rounded entrances into single-file straight bores.
+        const h = nearestHole(g.x);
+        const t = clamp((g.y + 77) / 12, 0, 1);
+        sideContact(g, h.x, boreRadius + 5.5 * t * t, 11 * t / 12);
       }
-      for (let pass = 0; pass < 2; pass++) {
+    }
+
+    function settle(dt, sin, cos, angularAccel, localAx, localAy) {
+      for (const g of grains) {
+        const dx = (g.x - g.px) * .994, dy = (g.y - g.py) * .994;
+        g.px = g.x; g.py = g.y;
+        // Gravity and inertial forces in the translating, rotating bottle frame.
+        const ax = localAx + angularAccel * g.y + velocity * velocity * g.x;
+        const ay = localAy - angularAccel * g.x + velocity * velocity * g.y;
+        g.x += dx + ax * dt * dt + 2 * velocity * dy * dt;
+        g.y += dy + ay * dt * dt - 2 * velocity * dx * dt;
+        g.rotation += dx * .035;
+      }
+      for (let pass = 0; pass < 3; pass++) {
         for (let i = 0; i < grains.length; i++) {
           const a = grains[i];
           for (let j = i + 1; j < grains.length; j++) {
@@ -456,40 +515,61 @@
             b.x += dx * push; b.y += dy * push;
           }
         }
-        for (const g of grains) {
-          g.y = clamp(g.y, -67 + g.r, 72 - g.r);
-          const shoulder = clamp((-32 - g.y) / 23, 0, 1);
-          const heel = Math.max(0, g.y - 58) * .33;
-          const limit = 39 - 18 * shoulder - heel - g.r;
-          g.x = clamp(g.x, -limit, limit);
-        }
+        for (const g of grains) confine(g);
+      }
+      for (let i = grains.length - 1; i >= 0; i--) {
+        const g = grains[i];
+        const h = nearestHole(g.x);
+        if (g.y <= h.y) tryExit(i, h, dt, sin, cos);
       }
     }
 
-    let carry = 0, pending = 0, sumX = 0, sumStrength = 0, total = 0, lastBatch = -Infinity;
+    let pending = 0, sumX = 0, sumStrength = 0, total = 0, lastBatch = -Infinity;
     let lastGrain = -Infinity, pourLog = null, loggedCount = 0;
     const falling = [];
-    function emit(sin, cos, strength) {
-      const h = holes[Math.floor(Math.random() * holes.length)];
-      const rx = scale * (cos * h.x - sin * h.y);
-      const ry = scale * (sin * h.x + cos * h.y);
-      const speed = scale * (55 + 68 * strength + Math.random() * 16);
-      const spread = scale * (Math.random() - .5) * 22;
-      const x = cx + rx, y = cy + jolt * scale + ry;
-      const vx = sin * speed - ry * velocity + cos * spread;
-      const vy = -cos * speed + rx * velocity + sin * spread + joltVelocity * scale;
-      falling.push({ x, y, vx, vy, r: scale * (2 + Math.random()), splash: 0 });
-      // Use the projected landing position for the tank's horizontal feed coordinate.
-      const gravity = 790 * scale;
-      const flight = (Math.sqrt(vy * vy + 2 * gravity * Math.max(0, floor - y)) - vy) / gravity;
-      sumX += clamp(100 * (x + vx * flight) / width, 0, 100);
-      sumStrength += strength * 100;
-      pending++;
+    const gravity = 790;
+    function tryExit(i, h, dt, sin, cos) {
+      const g = grains[i], dx = g.x - g.px, dy = g.y - g.py;
+      g.y = h.y;
+      if (dy >= 0 || h.delay > 0) return;
+      const vx = dx / dt, vy = dy / dt;
+      if (cos >= .08 && (Math.abs(angle) <= 60 * rad || vy >= -30)) return;
+
+      // Intersect this grain's trajectory with the mouth, retaining its lateral offset.
+      const x = g.px + dx * clamp((h.y - g.py) / dy, 0, 1);
+      if (Math.abs(x - h.x) > boreRadius - g.r + .001) return;
+      const rx = cos * x - sin * h.y, ry = sin * x + cos * h.y;
+      const worldVy = sin * vx + cos * vy + velocity * rx + joltVy;
+      if (worldVy < 0) return;
+
+      grains.splice(i, 1);
+      h.delay = .11;
+      g.x = rx + joltX; g.y = ry + joltY;
+      g.vx = cos * vx - sin * vy - velocity * ry + joltVx;
+      g.vy = worldVy;
+      g.rotation += angle;
+      g.spin = velocity + vx * .035;
+      g.splash = 0;
+      g.strength = clamp(.22 + .54 * Math.abs(angle) / (160 * rad) + .24 * energy, 0, 1) * 100;
+      g.counted = false;
+      falling.push(g);
       $('total').textContent = ++total;
     }
 
+    function waterNormX(screenX) {
+      return clamp(100 * (screenX - width * .08) / (width * .84), 0, 100);
+    }
+
+    function queueLanding(p, screenX) {
+      if (p.counted) return;
+      p.counted = true;
+      sumX += waterNormX(screenX);
+      sumStrength += p.strength;
+      pending++;
+    }
+
     function flush(now) {
-      if (!pending || now - lastBatch < 240) return;
+      if (!pending || now - lastBatch < 140) return;
       const n = Math.min(8, pending);
       const x = sumX / pending, strength = sumStrength / pending;
       send({ count: n, sumX: n * x, sumStrength: n * strength });
@@ -507,37 +587,57 @@
       sensorAngle += (rawTilt - sensorAngle) * (1 - Math.exp(-dt * 9));
       let target = drag?.moved ? drag.target : sensing ? sensorAngle : manual;
       if (flickTime > 0) {
-        const arc = Math.sin(Math.PI * (1 - flickTime / .68));
-        target += (flickSide * 132 - target) * arc;
+        const elapsed = flickDuration - flickTime;
+        const mix = clamp(Math.min(elapsed / .42, flickTime / .38), 0, 1);
+        target += (flickSide * 145 - target) * mix * mix * (3 - 2 * mix);
+        if (elapsed < .68 && elapsed + dt >= .68) {
+          energy = 1;
+          wristKickY += 105;
+        }
         flickTime = Math.max(0, flickTime - dt);
       }
-      const accel = 170 * (target * rad - angle) - 21 * velocity;
-      velocity += accel * dt;
-      angle += velocity * dt;
-      joltVelocity += (-230 * jolt - 15 * joltVelocity) * dt;
-      jolt += joltVelocity * dt;
+      const oldVelocity = velocity;
+      velocity += twist;
+      twist = 0;
+      velocity += (150 * (target * rad - angle) - 24 * velocity) * dt;
+      angle = clamp(angle + velocity * dt, -160 * rad, 160 * rad);
+      if (Math.abs(angle) === 160 * rad && angle * velocity > 0) velocity = 0;
+      const accelX = wristKickX / dt - 230 * joltX - 15 * joltVx;
+      const accelY = wristKickY / dt - 230 * joltY - 15 * joltVy;
+      wristKickX = wristKickY = 0;
+      joltVx += accelX * dt;
+      joltX += joltVx * dt;
+      joltVy += accelY * dt;
+      joltY += joltVy * dt;
       energy *= Math.exp(-dt * 3.4);
-      const sin = Math.sin(angle), cos = Math.cos(angle);
-      settle(dt, sin, cos, clamp(accel, -55, 55));
-      const flow = clamp((Math.abs(angle) / rad - 42) / 93, 0, 1);
-      if (flow > 0) {
-        carry += (1.4 + 15 * flow + 7 * energy) * dt;
-        if (carry >= 1) {
-          carry -= 1;
-          emit(sin, cos, clamp(.22 + .66 * flow + .28 * energy, .01, 1));
-        }
-      } else carry = 0;
       for (let i = falling.length - 1; i >= 0; i--) {
         const p = falling[i];
         if (p.splash) {
           p.splash += dt;
           if (p.splash > .32) falling.splice(i, 1);
         } else {
-          p.vy += 790 * scale * dt;
+          p.vy += gravity * dt;
+          p.rotation += p.spin * dt;
           p.x += p.vx * dt; p.y += p.vy * dt;
-          if (p.y >= floor) { p.y = floor; p.splash = dt; }
+          if (cy + p.y * scale >= floor) {
+            p.y = (floor - cy) / scale;
+            p.splash = dt;
+            queueLanding(p, cx + p.x * scale);
+          }
         }
       }
+      for (const h of holes) h.delay = Math.max(0, h.delay - dt);
+      const sin = Math.sin(angle), cos = Math.cos(angle);
+      settle(dt, sin, cos, (velocity - oldVelocity) / dt,
+        (gravity - accelY) * sin - accelX * cos, (gravity - accelY) * cos + accelX * sin);
+      refill(dt);
+    }
+
+    function drawGrain(g) {
+      const r = g.r * 1.16;
+      ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.rotation);
+      ctx.drawImage(grainAtlas, g.tile * 32, 0, 32, 32, -r, -r, r * 2, r * 2);
+      ctx.restore();
     }
 
     function draw() {
@@ -546,9 +646,9 @@
       ctx.translate(cx, cy);
       ctx.strokeStyle = '#c8e4c728'; ctx.lineWidth = 1;
       const dial = 92 * scale;
-      ctx.beginPath(); ctx.arc(0, 0, dial, -Math.PI * 1.24, Math.PI * .24); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, dial, -250 * rad, 70 * rad); ctx.stroke();
       ctx.beginPath();
-      for (let deg = -126; deg <= 126; deg += 6) {
+      for (let deg = -160; deg <= 160; deg += 5) {
         const a = deg * rad, len = deg % 30 === 0 ? 7 : 3;
         ctx.moveTo(dial * Math.sin(a), -dial * Math.cos(a));
         ctx.lineTo((dial + len) * Math.sin(a), -(dial + len) * Math.cos(a));
@@ -556,12 +656,9 @@
       ctx.stroke();
       ellipse(ctx, dial * Math.sin(angle), -dial * Math.cos(angle), 2.8, 2.8, '#e4cd94');
       ctx.scale(scale, scale);
-      ctx.translate(0, jolt); ctx.rotate(angle);
+      ctx.translate(joltX, joltY); ctx.rotate(angle);
       ctx.drawImage(glassBack, -50, -90, 100, 180);
-      for (const g of grains) {
-        const r = g.r * 1.16;
-        ctx.drawImage(grainAtlas, g.tile * 32, 0, 32, 32, g.x - r, g.y - r, r * 2, r * 2);
-      }
+      for (const g of grains) drawGrain(g);
       ctx.drawImage(glassFront, -50, -90, 100, 180);
       ctx.restore();
 
@@ -572,12 +669,12 @@
           const t = p.splash / .32;
           ctx.globalAlpha = (1 - t) ** 2;
           ctx.strokeStyle = '#e4cf97';
-          ctx.beginPath(); ctx.ellipse(p.x, floor, 2 + 15 * t, 1 + 3 * t, 0, 0, 2 * Math.PI); ctx.stroke();
-          for (const side of [-1, 1]) ellipse(ctx, p.x + side * 10 * t, floor - 20 * t * (1 - t), 1, 1, '#f0d99c');
+          ctx.beginPath(); ctx.ellipse(cx + p.x * scale, floor, 2 + 15 * t, 1 + 3 * t, 0, 0, 2 * Math.PI); ctx.stroke();
+          for (const side of [-1, 1]) ellipse(ctx, cx + p.x * scale + side * 10 * t, floor - 20 * t * (1 - t), 1, 1, '#f0d99c');
           ctx.globalAlpha = 1;
         } else {
-          ellipse(ctx, p.x, p.y, p.r, p.r, '#d9a756');
-          ellipse(ctx, p.x - .7, p.y - 1, p.r * .52, p.r * .4, '#ffe3a0');
+          ctx.save(); ctx.translate(cx, cy); ctx.scale(scale, scale);
+          drawGrain(p); ctx.restore();
         }
       }
     }
@@ -600,8 +697,14 @@
       previous = null; remainder = 0;
       if (document.hidden) {
         drag = null; sliding = false;
+        for (const p of falling) {
+          if (p.counted) continue;
+          const drop = Math.max(0, (floor - cy) / scale - p.y);
+          const flight = (Math.sqrt(p.vy * p.vy + 2 * gravity * drop) - p.vy) / gravity;
+          queueLanding(p, cx + scale * (p.x + p.vx * flight));
+        }
         // Finish the last partial pour when the user switches to the simulator tab.
-        if (pending) setTimeout(() => flush(performance.now()), Math.max(0, lastBatch + 241 - performance.now()));
+        if (pending) setTimeout(() => flush(performance.now()), Math.max(0, lastBatch + 141 - performance.now()));
       }
     });
     requestAnimationFrame(frame);
