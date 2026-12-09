@@ -1,8 +1,10 @@
 #include <Arduino.h>
 #include <M5Unified.h>
 #include <NimBLEDevice.h>
+#include <inttypes.h>
 #include <math.h>
 #include <string>
+#include "hal/usb_serial_jtag_ll.h"
 
 #include "aquarium.h"
 #include "ltr553.h"
@@ -66,31 +68,34 @@ static void applyDisplayMode(DisplayMode mode) {
     g_displayMode = mode;
     M5.Display.fillScreen(TFT_BLACK);
 
-    // LovyanGFX / M5GFX rotation reference:
-    //   1 = Landscape normal (USB-C right)
-    //   5 = Landscape mirrored X (horizontal flip)
-    //   7 = Landscape mirrored Y (180 + horizontal flip = vertical flip for Beam Splitter Cube)
+    // CoreS3 uses offset_rotation 3 in M5GFX 0.2.36 and 0 in 0.3.1.
+    // Cancel that offset for native landscape (MADCTL index 0). Panel_LCD
+    // index 4 reverses Y (MY/ML), and index 6 reverses X (MX/MH).
+    const auto offset = M5.Display.getPanel()->config().offset_rotation;
+    const uint8_t landscape = (4 - offset) & 3;
+    const uint8_t flipY = 4 | landscape;
+    const uint8_t flipX = 4 | ((landscape + 2) & 3);
     switch (mode) {
         case MODE_NORMAL_FULL:
-            M5.Display.setRotation(1);
+            M5.Display.setRotation(landscape);
             g_viewW = 320; g_viewH = 240;
             g_viewOffX = 0; g_viewOffY = 0;
             showToast("MODE: NORMAL 320x240");
             break;
         case MODE_PRISM_30MM:
-            M5.Display.setRotation(7); // Vertical flip for 45-deg Beam Splitter Cube
+            M5.Display.setRotation(flipY);
             g_viewW = 240; g_viewH = 240;
             g_viewOffX = 40; g_viewOffY = 0;
             showToast("MODE: PRISM 30mm (FLIP-Y)");
             break;
         case MODE_PRISM_25MM:
-            M5.Display.setRotation(7);
+            M5.Display.setRotation(flipY);
             g_viewW = 200; g_viewH = 200;
             g_viewOffX = 60; g_viewOffY = 20;
             showToast("MODE: PRISM 25mm (FLIP-Y)");
             break;
         case MODE_PRISM_30_MX:
-            M5.Display.setRotation(5); // Horizontal mirror fallback
+            M5.Display.setRotation(flipX);
             g_viewW = 240; g_viewH = 240;
             g_viewOffX = 40; g_viewOffY = 0;
             showToast("MODE: PRISM 30mm (FLIP-X)");
@@ -102,7 +107,10 @@ static void applyDisplayMode(DisplayMode mode) {
     g_canvas.deleteSprite();
     g_canvas.setColorDepth(16);
     g_canvas.setPsram(true);
-    g_canvas.createSprite(g_viewW, g_viewH);
+    if (g_canvas.createSprite(g_viewW, g_viewH) == nullptr) {
+        g_canvas.setPsram(false);
+        g_canvas.createSprite(g_viewW, g_viewH);
+    }
     g_tank.resize(g_viewW, g_viewH);
 }
 
@@ -134,6 +142,112 @@ class AquariumServerCallbacks : public NimBLEServerCallbacks {
     }
 };
 
+// Consume one colon-prefixed unsigned field, leaving the next ':' or end of line.
+static bool readField(const char*& cursor, int low, int high, int& result) {
+    if (*cursor++ != ':' || *cursor < '0' || *cursor > '9') return false;
+    int value = 0;
+    while (*cursor >= '0' && *cursor <= '9') {
+        value = value * 10 + (*cursor++ - '0');
+        if (value > high) return false;
+    }
+    if (value < low) return false;
+    result = value;
+    return true;
+}
+
+static bool handleAsciiCommand(const String& rawCmd) {
+    String cmd = rawCmd;
+    cmd.trim();
+    const char* cursor = cmd.c_str();
+    int value;
+    if (cmd == "FEED" || cmd.startsWith("FEED:")) {
+        int count = 3, x = 50, strength = 60;
+        cursor += 4;
+        if ((*cursor && !readField(cursor, 1, 8, count))
+            || (*cursor && !readField(cursor, 0, 100, x))
+            || (*cursor && !readField(cursor, 1, 100, strength))
+            || *cursor) return false;
+        portENTER_CRITICAL(&g_cmdMux);
+        g_pendingFeed = true;
+        g_pendingCount = count;
+        g_pendingXNorm = x / 100.0f;
+        g_pendingStr = strength / 100.0f;
+        portEXIT_CRITICAL(&g_cmdMux);
+    } else if (cmd == "TAP") {
+        portENTER_CRITICAL(&g_cmdMux);
+        g_pendingTap = true;
+        portEXIT_CRITICAL(&g_cmdMux);
+    } else if (cmd == "ADD_FISH") {
+        portENTER_CRITICAL(&g_cmdMux);
+        g_pendingAddFish = true;
+        portEXIT_CRITICAL(&g_cmdMux);
+    } else if (cmd.startsWith("MODE:")) {
+        cursor += 4;
+        if (!readField(cursor, 0, MODE_COUNT - 1, value) || *cursor) return false;
+        portENTER_CRITICAL(&g_cmdMux);
+        g_pendingMode = value;
+        portEXIT_CRITICAL(&g_cmdMux);
+    } else if (cmd.startsWith("SOUND:")) {
+        cursor += 5;
+        if (!readField(cursor, 0, 1, value) || *cursor) return false;
+        portENTER_CRITICAL(&g_cmdMux);
+        g_pendingSound = value;
+        portEXIT_CRITICAL(&g_cmdMux);
+    } else if (cmd.startsWith("BRIGHT:")) {
+        cursor += 6;
+        if (!readField(cursor, 10, 255, value) || *cursor) return false;
+        portENTER_CRITICAL(&g_cmdMux);
+        g_pendingBright = constrain(value, 20, 255);
+        portEXIT_CRITICAL(&g_cmdMux);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static void feedSerialByte(int c, bool& handledLine) {
+    static char line[65];
+    static size_t length = 0;
+    static bool discard = false;
+    if (c == '\r' || c == '\n') {
+        line[length] = 0;
+        bool complete = !discard && length > 0;
+        length = 0;
+        discard = false;
+        if (!complete) return;
+        String cmd(line);
+        cmd.trim();
+        if (cmd == "PING") {
+            Serial.print("PONG\n");
+            Serial.flush();
+        } else if (handleAsciiCommand(cmd)) {
+            Serial.printf("OK:%s\n", cmd.c_str());
+            Serial.flush();
+        }
+        handledLine = true;
+        return;
+    }
+    if (length == sizeof(line) - 1 || c < 32 || c > 126) discard = true;
+    if (!discard) line[length++] = static_cast<char>(c);
+}
+
+static void pollSerialCommands() {
+    bool handledLine = false;
+    for (int budget = 0; budget < 128 && Serial.available() > 0 && !handledLine; ++budget) {
+        int c = Serial.read();
+        if (c < 0) break;
+        feedSerialByte(c, handledLine);
+    }
+    // Fallback: drain ESP32-S3 USB-Serial/JTAG hardware RX FIFO directly if IRQ was missed.
+    if (!handledLine && usb_serial_jtag_ll_rxfifo_data_available()) {
+        uint8_t buf[64];
+        uint32_t n = usb_serial_jtag_ll_read_rxfifo(buf, sizeof(buf));
+        for (uint32_t i = 0; i < n && !handledLine; ++i) {
+            feedSerialByte(buf[i], handledLine);
+        }
+    }
+}
+
 class AquariumCmdCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnInfo& connInfo) override {
         std::string val = pCharacteristic->getValue();
@@ -153,67 +267,12 @@ class AquariumCmdCallbacks : public NimBLECharacteristicCallbacks {
             return;
         }
 
-        // 2) UTF-8 ASCII command
-        String cmd(val.c_str());
-        cmd.trim();
-
-        if (cmd.startsWith("FEED")) {
-            int cnt = 3;
-            int xpc = 50;
-            int str = 60;
-            int c1 = cmd.indexOf(':');
-            if (c1 > 0) {
-                int c2 = cmd.indexOf(':', c1 + 1);
-                if (c2 > 0) {
-                    cnt = cmd.substring(c1 + 1, c2).toInt();
-                    int c3 = cmd.indexOf(':', c2 + 1);
-                    if (c3 > 0) {
-                        xpc = cmd.substring(c2 + 1, c3).toInt();
-                        str = cmd.substring(c3 + 1).toInt();
-                    } else {
-                        xpc = cmd.substring(c2 + 1).toInt();
-                    }
-                } else {
-                    cnt = cmd.substring(c1 + 1).toInt();
-                }
-            }
-            portENTER_CRITICAL(&g_cmdMux);
-            g_pendingFeed  = true;
-            g_pendingCount = cnt;
-            g_pendingXNorm = xpc / 100.0f;
-            g_pendingStr   = str / 100.0f;
-            portEXIT_CRITICAL(&g_cmdMux);
-        } else if (cmd == "TAP") {
-            portENTER_CRITICAL(&g_cmdMux);
-            g_pendingTap = true;
-            portEXIT_CRITICAL(&g_cmdMux);
-        } else if (cmd == "ADD_FISH") {
-            portENTER_CRITICAL(&g_cmdMux);
-            g_pendingAddFish = true;
-            portEXIT_CRITICAL(&g_cmdMux);
-        } else if (cmd.startsWith("MODE:")) {
-            int m = cmd.substring(5).toInt();
-            if (m >= 0 && m < MODE_COUNT) {
-                portENTER_CRITICAL(&g_cmdMux);
-                g_pendingMode = m;
-                portEXIT_CRITICAL(&g_cmdMux);
-            }
-        } else if (cmd.startsWith("SOUND:")) {
-            int s = cmd.substring(6).toInt();
-            portENTER_CRITICAL(&g_cmdMux);
-            g_pendingSound = (s != 0) ? 1 : 0;
-            portEXIT_CRITICAL(&g_cmdMux);
-        } else if (cmd.startsWith("BRIGHT:")) {
-            int b = cmd.substring(7).toInt();
-            portENTER_CRITICAL(&g_cmdMux);
-            g_pendingBright = constrain(b, 20, 255);
-            portEXIT_CRITICAL(&g_cmdMux);
-        }
+        handleAsciiCommand(String(val.c_str()));
     }
 };
 
-static void setupBLE() {
-    NimBLEDevice::init(BLE_DEVICE_NAME);
+static bool setupBLE() {
+    if (!NimBLEDevice::init(BLE_DEVICE_NAME)) return false;
     NimBLEDevice::setPower(9);
 
     NimBLEServer* pServer = NimBLEDevice::createServer();
@@ -228,10 +287,10 @@ static void setupBLE() {
     pService->start();
 
     NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
-    pAdv->addServiceUUID(BLE_SERVICE_UUID);
-    pAdv->setName(BLE_DEVICE_NAME);
     pAdv->enableScanResponse(true);
-    pAdv->start();
+    return pAdv->addServiceUUID(BLE_SERVICE_UUID)
+        && pAdv->setName(BLE_DEVICE_NAME)
+        && pAdv->start();
 }
 
 // ============================================================================
@@ -239,7 +298,14 @@ static void setupBLE() {
 // ============================================================================
 
 void setup() {
+    Serial.begin(115200);
+    // Drain any stale RX FIFO bytes left over from esptool before starting.
+    while (usb_serial_jtag_ll_rxfifo_data_available()) {
+        uint8_t dump[64];
+        usb_serial_jtag_ll_read_rxfifo(dump, sizeof(dump));
+    }
     auto cfg = M5.config();
+    cfg.serial_baudrate = 0; // Keep Serial already initialized above
     cfg.internal_imu = true;
     cfg.internal_spk = true;
     M5.begin(cfg);
@@ -257,8 +323,13 @@ void setup() {
     applyDisplayMode(MODE_NORMAL_FULL);
 
     // Start BLE Server
-    setupBLE();
-    showToast("BLE: HoloAquarium-S3", 3200);
+    const bool advertising = setupBLE();
+    showToast(advertising ? "BLE: HoloAquarium-S3" : "BLE: unavailable", 3200);
+    Serial.printf("board=%u display=%" PRId32 "x%" PRId32 " psram_bytes=%" PRIu32 " psram_free_bytes=%" PRIu32 " "
+                  "canvas_ok=%d imu_enabled=%d ltr553_ready=%d speaker_enabled=%d ble_advertising=%d\n",
+                  static_cast<unsigned>(M5.getBoard()), M5.Display.width(), M5.Display.height(),
+                  ESP.getPsramSize(), ESP.getFreePsram(), g_canvas.getBuffer() != nullptr,
+                  M5.Imu.isEnabled(), g_prox.isReady(), M5.Speaker.isEnabled(), advertising);
 }
 
 void loop() {
@@ -274,7 +345,9 @@ void loop() {
     M5.update();
     SoundEvents sfx;
 
-    // 1. Drain pending BLE commands
+    pollSerialCommands();
+
+    // 1. Drain pending BLE and USB commands
     bool doFeed = false, doTap = false, doAddFish = false;
     int feedCnt = 3, newMode = -1, newSound = -1, newBright = -1;
     float feedX = 0.5f, feedStr = 0.6f;
@@ -301,12 +374,12 @@ void loop() {
     // 2. Touch screen controls (for testing without prism / quick mode toggle)
     auto touch = M5.Touch.getDetail();
     if (touch.wasPressed()) {
-        if (touch.x < 72 && touch.y < 52) {
+        if (touch.x >= 0 && touch.x < 72 && touch.y >= 0 && touch.y < 52) {
             // Top-left corner tap -> cycle display mode (Normal / Prism 30mm / Prism 25mm / Mirror-X)
             DisplayMode next = static_cast<DisplayMode>((g_displayMode + 1) % MODE_COUNT);
             applyDisplayMode(next);
-        } else {
-            // Tap anywhere else -> drop food at touched X position
+        } else if (touch.x >= g_viewOffX && touch.x < g_viewOffX + g_viewW &&
+                   touch.y >= g_viewOffY && touch.y < g_viewOffY + g_viewH) {
             float xNorm = (float)(touch.x - g_viewOffX) / (float)g_viewW;
             g_tank.dropFood(3, xNorm, 0.55f, sfx);
         }
@@ -343,8 +416,11 @@ void loop() {
         }
     }
 
-    // 5. Step physics & render to PSRAM sprite
+    // 5. Step physics and render when the sprite is available
     g_tank.update(dt, sfx);
+    playSoundEffects(sfx);
+    if (g_canvas.getBuffer() == nullptr) return;
+
     g_tank.render(g_canvas, g_bleConnected);
 
     // Optional brief HUD toast (disappears automatically)
@@ -356,5 +432,4 @@ void loop() {
     }
 
     g_canvas.pushSprite(g_viewOffX, g_viewOffY);
-    playSoundEffects(sfx);
 }

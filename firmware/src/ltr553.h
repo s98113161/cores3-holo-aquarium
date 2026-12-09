@@ -20,23 +20,20 @@ public:
     static constexpr uint8_t REG_PS_DATA_1 = 0x8E;
 
     bool begin() {
+        _ready = false;
         uint8_t partId = 0;
-        if (!M5.In_I2C.readRegister(I2C_ADDR, REG_PART_ID, &partId, 1, 400000)) {
-            _ready = false;
+        if (!M5.In_I2C.readRegister(I2C_ADDR, REG_PART_ID, &partId, 1, 400000)
+            || (partId & 0xF0) != 0x90) {
             return false;
         }
-        // LTR-553 Part ID is typically 0x92
-        // Configure PS LED (60kHz, 100% duty, 50mA), 4 pulses, 50ms rate
-        M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_LED, 0x7B, 400000);
-        M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_N_PULS, 0x04, 400000);
-        M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_RATE, 0x00, 400000);
 
-        // Enable ALS active mode (1x gain) and PS active mode
-        M5.In_I2C.writeRegister8(I2C_ADDR, REG_ALS_CONTR, 0x01, 400000);
-        M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_CONTR, 0x03, 400000);
-
-        _ready = true;
-        return true;
+        // Configure proximity timing and LED, then enable ALS and PS.
+        _ready = M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_LED, 0x7B, 400000)
+              && M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_N_PULS, 0x04, 400000)
+              && M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_RATE, 0x00, 400000)
+              && M5.In_I2C.writeRegister8(I2C_ADDR, REG_ALS_CONTR, 0x01, 400000)
+              && M5.In_I2C.writeRegister8(I2C_ADDR, REG_PS_CONTR, 0x03, 400000);
+        return _ready;
     }
 
     bool isReady() const { return _ready; }
