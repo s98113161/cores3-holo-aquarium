@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <M5Unified.h>
 #include <NimBLEDevice.h>
-#include <atomic>
 #include <inttypes.h>
 #include <math.h>
 #include <string>
@@ -33,27 +32,17 @@ static DMA_ATTR uint16_t g_transfer[320 * STRIP_HEIGHT];
 static NeonAquarium   g_tank;
 static LTR553Sensor   g_prox;
 
-static std::atomic<bool> g_bleConnected{false};
-static std::atomic<bool> g_stateRequested{false};
-// Effective BLE feeding gate. Sensorless boards keep it open.
-static std::atomic<bool> g_nearTank{false};
-static NimBLECharacteristic* g_stateChar = nullptr;
+static volatile bool  g_bleConnected   = false;
 static bool           g_soundEnabled   = true;
 static bool           g_speakerReady   = false;
 static DisplayMode    g_displayMode    = MODE_NORMAL_FULL;
 
-// Several independent splashes can arrive within one animation frame.
-struct FeedCommand {
-    int count, xPercent, strength;
-    bool fromBle;
-};
-static constexpr int FEED_QUEUE_SIZE = 32;
-static StaticQueue_t  g_feedQueueStorage;
-static uint8_t        g_feedBuffer[FEED_QUEUE_SIZE * sizeof(FeedCommand)];
-static QueueHandle_t  g_feedQueue;
-
-// Other pending controls are coalesced and consumed once per frame.
+// Thread-safe pending command mailbox (written by NimBLE callback, consumed by loop)
 static portMUX_TYPE   g_cmdMux         = portMUX_INITIALIZER_UNLOCKED;
+static bool           g_pendingFeed    = false;
+static int            g_pendingCount   = 3;
+static float          g_pendingXNorm   = 0.5f;
+static float          g_pendingStr     = 0.6f;
 static bool           g_pendingTap     = false;
 static bool           g_pendingAddFish = false;
 static int            g_pendingMode    = -1;
@@ -74,9 +63,6 @@ static int            g_viewOffY       = 0;
 static uint32_t       g_lastKnockMs    = 0;
 static uint32_t       g_lastProxReadMs = 0;
 static uint32_t       g_lastProxSpookMs = 0;
-static uint32_t       g_lastNearMs     = 0;
-static uint32_t       g_lastStateMs    = 0;
-static uint16_t       g_proximity      = 0;
 static float          g_prevAccelMag   = 1.0f;
 
 static void showToast(const char* msg, uint32_t durationMs = 2400) {
@@ -187,11 +173,10 @@ static void playSoundEffects(const SoundEvents& sfx) {
 class AquariumServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
         g_bleConnected = true;
-        g_stateRequested = true;
     }
 
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
-        g_bleConnected = pServer->getConnectedCount() > 0;
+        g_bleConnected = false;
         NimBLEDevice::startAdvertising();
     }
 };
@@ -217,13 +202,7 @@ static char* trimCommand(char* cmd) {
     return cmd;
 }
 
-static void queueFeed(int count, int x, int strength, bool fromBle) {
-    if (fromBle && !g_nearTank) return;
-    FeedCommand feed{count, x, strength, fromBle};
-    xQueueSend(g_feedQueue, &feed, 0);
-}
-
-static bool handleAsciiCommand(const char* cmd, bool fromBle) {
+static bool handleAsciiCommand(const char* cmd) {
     const char* cursor = cmd;
     int value;
     if (strcmp(cmd, "FEED") == 0 || strncmp(cmd, "FEED:", 5) == 0) {
@@ -233,7 +212,12 @@ static bool handleAsciiCommand(const char* cmd, bool fromBle) {
             || (*cursor && !readField(cursor, 0, 100, x))
             || (*cursor && !readField(cursor, 1, 100, strength))
             || *cursor) return false;
-        queueFeed(count, x, strength, fromBle);
+        portENTER_CRITICAL(&g_cmdMux);
+        g_pendingFeed = true;
+        g_pendingCount = count;
+        g_pendingXNorm = x / 100.0f;
+        g_pendingStr = strength / 100.0f;
+        portEXIT_CRITICAL(&g_cmdMux);
     } else if (strcmp(cmd, "TAP") == 0) {
         portENTER_CRITICAL(&g_cmdMux);
         g_pendingTap = true;
@@ -280,10 +264,7 @@ static void feedSerialByte(int c, bool& handledLine) {
         if (strcmp(cmd, "PING") == 0) {
             Serial.print("PONG\n");
             Serial.flush();
-        } else if (strcmp(cmd, "PROX") == 0) {
-            Serial.printf("PROX:%d:%d:%u\n", g_prox.isReady(), int(g_nearTank.load()), unsigned(g_proximity));
-            Serial.flush();
-        } else if (handleAsciiCommand(cmd, false)) {
+        } else if (handleAsciiCommand(cmd)) {
             Serial.printf("OK:%s\n", cmd);
             Serial.flush();
         }
@@ -321,11 +302,16 @@ class AquariumCmdCallbacks : public NimBLECharacteristicCallbacks {
             int cnt = static_cast<uint8_t>(val[1]);
             int xpc = static_cast<uint8_t>(val[2]);
             int str = static_cast<uint8_t>(val[3]);
-            queueFeed(cnt, xpc, str, true);
+            portENTER_CRITICAL(&g_cmdMux);
+            g_pendingFeed  = true;
+            g_pendingCount = cnt;
+            g_pendingXNorm = xpc / 100.0f;
+            g_pendingStr   = str / 100.0f;
+            portEXIT_CRITICAL(&g_cmdMux);
             return;
         }
 
-        handleAsciiCommand(trimCommand(&val[0]), true);
+        handleAsciiCommand(trimCommand(&val[0]));
     }
 };
 
@@ -342,8 +328,6 @@ static bool setupBLE() {
         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
     );
     pCmdChar->setCallbacks(new AquariumCmdCallbacks());
-    g_stateChar = pService->createCharacteristic(BLE_STATE_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-    g_stateChar->setValue(g_nearTank ? "NEAR:1:0" : "NEAR:0:0");
     pService->start();
 
     NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
@@ -378,7 +362,7 @@ void setup() {
     M5.Speaker.setVolume(140);
 
     // Initialize LTR-553ALS proximity sensor on CoreS3-Lite internal I2C
-    g_nearTank = !g_prox.begin();
+    g_prox.begin();
 
     // Initialize tank & display canvas
     constexpr size_t frameBytes = (320 * 240 + 1) * sizeof(uint16_t);
@@ -389,8 +373,6 @@ void setup() {
     g_tank.init(320, 240);
     applyDisplayMode(MODE_NORMAL_FULL);
 
-    g_feedQueue = xQueueCreateStatic(FEED_QUEUE_SIZE, sizeof(FeedCommand), g_feedBuffer, &g_feedQueueStorage);
-
     // Start BLE Server
     const bool advertising = setupBLE();
     showToast(advertising ? "BLE: HoloAquarium-S3" : "BLE: unavailable", 3200);
@@ -399,33 +381,6 @@ void setup() {
                   static_cast<unsigned>(M5.getBoard()), M5.Display.width(), M5.Display.height(),
                   ESP.getPsramSize(), ESP.getFreePsram(), g_canvas.getBuffer() != nullptr,
                   M5.Imu.isEnabled(), g_prox.isReady(), g_speakerReady, advertising);
-}
-
-static void updateProximity(uint32_t now, SoundEvents& sfx) {
-    const bool wasNear = g_nearTank;
-    if (g_prox.isReady() && now - g_lastProxReadMs >= 60) {
-        g_lastProxReadMs = now;
-        g_proximity = g_prox.readProximity();
-        if (g_proximity >= 55) g_lastNearMs = now;
-        if (g_proximity >= 75) g_nearTank = true;
-        else if (now - g_lastNearMs > 1100) g_nearTank = false;
-
-        if (!g_bleConnected && g_proximity > 1100 && now - g_lastProxSpookMs > 2200) {
-            g_lastProxSpookMs = now;
-            g_tank.startleFish(sfx);
-        }
-        float curious = constrain((g_proximity - 120) / 700.0f, 0.0f, 1.0f);
-        if (g_bleConnected && g_nearTank) curious = std::max(0.6f, curious);
-        g_tank.setCuriousLevel(curious);
-    }
-    const bool onConnect = g_stateRequested.exchange(false);
-    if (g_stateChar && (wasNear != g_nearTank || onConnect || (g_bleConnected && now - g_lastStateMs >= 1500))) {
-        char state[20];
-        const int length = snprintf(state, sizeof(state), "NEAR:%d:%u", int(g_nearTank.load()), unsigned(g_proximity));
-        g_stateChar->setValue(reinterpret_cast<const uint8_t*>(state), length);
-        if (g_bleConnected) g_stateChar->notify();
-        g_lastStateMs = now;
-    }
 }
 
 void loop() {
@@ -446,14 +401,18 @@ void loop() {
     M5.update();
     SoundEvents sfx;
 
-    updateProximity(now, sfx);
     pollSerialCommands();
 
     // 1. Drain pending BLE and USB commands
-    bool doTap = false, doAddFish = false;
-    int newMode = -1, newSound = -1, newBright = -1;
+    bool doFeed = false, doTap = false, doAddFish = false;
+    int feedCnt = 3, newMode = -1, newSound = -1, newBright = -1;
+    float feedX = 0.5f, feedStr = 0.6f;
 
     portENTER_CRITICAL(&g_cmdMux);
+    if (g_pendingFeed) {
+        doFeed = true; feedCnt = g_pendingCount; feedX = g_pendingXNorm; feedStr = g_pendingStr;
+        g_pendingFeed = false;
+    }
     if (g_pendingTap)     { doTap = true; g_pendingTap = false; }
     if (g_pendingAddFish) { doAddFish = true; g_pendingAddFish = false; }
     if (g_pendingMode >= 0)   { newMode = g_pendingMode; g_pendingMode = -1; }
@@ -465,12 +424,7 @@ void loop() {
     if (newSound >= 0)  { g_soundEnabled = (newSound != 0); showToast(g_soundEnabled ? "SOUND: ON" : "SOUND: OFF", 1600); }
     if (newBright >= 0) M5.Display.setBrightness(newBright);
     if (doAddFish)      { g_tank.spawnFish(); showToast("+1 NEON FISH", 1500); }
-    FeedCommand feed;
-    for (int i = 0; i < FEED_QUEUE_SIZE && xQueueReceive(g_feedQueue, &feed, 0); ++i) {
-        if (!feed.fromBle || g_nearTank) {
-            g_tank.dropFood(feed.count, feed.xPercent / 100.0f, feed.strength / 100.0f, sfx);
-        }
-    }
+    if (doFeed)         g_tank.dropFood(feedCnt, feedX, feedStr, sfx);
     if (doTap)          g_tank.startleFish(sfx);
 
     // 2. Touch screen controls (for testing without prism / quick mode toggle)
@@ -501,7 +455,24 @@ void loop() {
         }
     }
 
-    // 4. Step physics and render when the sprite is available
+    // 4. Built-in LTR-553ALS Proximity Sensor -> Hand near fish tank
+    if (g_prox.isReady() && (now - g_lastProxReadMs) >= 80) {
+        g_lastProxReadMs = now;
+        uint16_t ps = g_prox.readProximity();
+        if (ps > 1100 && (now - g_lastProxSpookMs) > 2200) {
+            // Hand suddenly right on top of the sensor -> spook!
+            g_lastProxSpookMs = now;
+            g_tank.startleFish(sfx);
+        } else if (ps > 120) {
+            // Hand hovering nearby -> fish curiously gather!
+            float curious = constrain((float)(ps - 120) / 700.0f, 0.0f, 1.0f);
+            g_tank.setCuriousLevel(curious);
+        } else {
+            g_tank.setCuriousLevel(0.0f);
+        }
+    }
+
+    // 5. Step physics and render when the sprite is available
     g_tank.update(dt, sfx);
     playSoundEffects(sfx);
     if (g_canvas.getBuffer() == nullptr) return;
