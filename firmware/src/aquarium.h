@@ -28,6 +28,7 @@ struct Fish {
     float size;         // base radius (8..15 px)
     float tailPhase;
     float wanderAngle;
+    float facing, pitch, depth;
     float happyTimer;   // glows brighter after eating
     float spookTimer;   // fast flee duration
     uint8_t paletteIdx;
@@ -60,6 +61,8 @@ struct Ripple {
 };
 
 struct Sparkle {
+    float duration;
+    bool droplet;
     float x, y;
     float vx, vy;
     float life;
@@ -93,6 +96,7 @@ public:
         _curiousLevel = 0.0f;
         _eatenCount = 0;
 
+        _fishCount = 0;
         initPalettes();
         initKelp();
 
@@ -129,6 +133,9 @@ public:
             p.x = clampf(p.x * sx, 10.0f, _w - 10.0f);
             p.y = clampf(p.y * sy, 0.0f, _h - 6.0f);
         }
+        for (auto& b : _bubbles) if (b.active) { b.x *= sx; b.y *= sy; }
+        for (auto& r : _ripples) if (r.active) { r.x *= sx; r.y = _waterY; }
+        for (auto& s : _sparkles) if (s.active) { s.x *= sx; s.y *= sy; }
     }
 
     void spawnFish(int paletteIdx = -1) {
@@ -140,6 +147,16 @@ public:
                 f.y = randFloat(_waterY + 28.0f, _h - 32.0f);
                 float dir = (random(2) == 0) ? 1.0f : -1.0f;
                 f.maxSpeed = randFloat(34.0f, 52.0f);
+                f.facing = dir;
+                f.pitch = 0;
+                // Stratify the initial school across the water column.
+                f.depth = (float)((i * 7) % 10) * 0.1f + randFloat(0.0f, 0.1f);
+                int layer = _fishCount++;
+                while (layer > 0 && _fish[_depthOrder[layer - 1]].depth > f.depth) {
+                    _depthOrder[layer] = _depthOrder[layer - 1];
+                    --layer;
+                }
+                _depthOrder[layer] = i;
                 f.vx = dir * f.maxSpeed * 0.7f;
                 f.vy = randFloat(-8.0f, 8.0f);
                 f.size = randFloat(8.5f, 13.5f);
@@ -234,7 +251,8 @@ public:
                     p.vy *= 0.25f;
                     p.vx *= 0.2f;
                     spawnRipple(p.x, _waterY, 26.0f, rgb565(255, 210, 80));
-                    spawnBubble(p.x, _waterY + 4.0f, 2.0f);
+                    spawnBubble(p.x + 2, _waterY + 7.0f, 1.6f);
+                    spawnSparkles(p.x, _waterY, 3, rgb565(145, 220, 225), true);
                 }
             } else {
                 p.wobblePhase += dt * 4.5f;
@@ -308,7 +326,7 @@ public:
                 ay += dy * 1.4f * _curiousLevel;
             } else {
                 // Gentle natural wandering
-                f.wanderAngle += randFloat(-1.8f, 1.8f) * dt;
+                f.wanderAngle += sinf(_time * 0.6f + f.depth * 19.0f) * dt * 0.85f;
                 ax += cosf(f.wanderAngle) * 28.0f;
                 ay += sinf(f.wanderAngle) * 14.0f;
             }
@@ -350,7 +368,12 @@ public:
 
             f.x = clampf(f.x + f.vx * dt, 10.0f, _w - 10.0f);
             f.y = clampf(f.y + f.vy * dt, _waterY + 8.0f, _h - 10.0f);
-            f.tailPhase += dt * (6.0f + speed * 0.22f);
+            f.tailPhase += dt * (5.0f + speed * 0.17f);
+            if (f.tailPhase > 6.2832f) f.tailPhase -= 6.2832f;
+            float heading = clampf(f.vx / 13.0f, -1.0f, 1.0f);
+            float incline = clampf(atan2f(f.vy, 18.0f + fabsf(f.vx)), -0.65f, 0.65f);
+            f.facing += (heading - f.facing) * dt * 4.6f;
+            f.pitch += (incline - f.pitch) * dt * 4.0f;
         }
 
         // Update bubbles
@@ -384,8 +407,13 @@ public:
             }
             s.x += s.vx * dt;
             s.y += s.vy * dt;
-            s.vx *= 0.94f;
-            s.vy *= 0.94f;
+            s.vx *= 1.0f - 2.3f * dt;
+            if (s.droplet) {
+                s.vy += 190.0f * dt;
+                if (s.y > _waterY + 1) s.active = false;
+            } else {
+                s.vy *= 1.0f - 2.3f * dt;
+            }
         }
     }
 
@@ -393,11 +421,17 @@ public:
         // Pure black background -> completely transparent in beam-splitter prism!
         canvas.fillScreen(TFT_BLACK);
 
+        drawOpenWater(canvas);
         drawWaterSurface(canvas);
+        drawReef(canvas);
         drawKelp(canvas);
         drawRipples(canvas);
+        int layer = 0;
+        while (layer < _fishCount && _fish[_depthOrder[layer]].depth < 0.5f) {
+            drawFish(canvas, _fish[_depthOrder[layer++]]);
+        }
         drawPellets(canvas);
-        drawFish(canvas);
+        while (layer < _fishCount) drawFish(canvas, _fish[_depthOrder[layer++]]);
         drawBubbles(canvas);
         drawSparkles(canvas);
 
@@ -416,6 +450,8 @@ private:
 
     NeonPalette _palettes[6];
     Fish    _fish[MAX_FISH];
+    uint8_t _depthOrder[MAX_FISH];
+    int _fishCount = 0;
     Pellet  _pellets[MAX_PELLETS];
     Bubble  _bubbles[MAX_BUBBLES];
     Ripple  _ripples[MAX_RIPPLES];
@@ -485,7 +521,7 @@ private:
         }
     }
 
-    void spawnSparkles(float x, float y, int count, uint16_t color) {
+    void spawnSparkles(float x, float y, int count, uint16_t color, bool droplet = false) {
         int spawned = 0;
         for (auto& s : _sparkles) {
             if (!s.active) {
@@ -496,143 +532,315 @@ private:
                 float spd = randFloat(18.0f, 55.0f);
                 s.vx = cosf(ang) * spd;
                 s.vy = sinf(ang) * spd;
-                s.life = randFloat(0.28f, 0.55f);
+                s.droplet = droplet;
+                if (droplet) s.vy = -randFloat(16.0f, 38.0f);
+                s.duration = randFloat(0.28f, 0.55f);
+                s.life = s.duration;
                 s.color = color;
                 if (++spawned >= count) return;
             }
         }
     }
 
-    void drawWaterSurface(M5Canvas& canvas) {
-        uint16_t lineGlow = rgb565(0, 75, 115);
-        uint16_t lineCore = rgb565(40, 215, 255);
-        int prevX = 0;
-        int prevY = (int)(_waterY + sinf(_time * 2.2f) * 2.2f);
-        for (int x = 8; x <= _w; x += 8) {
-            float wave = sinf(_time * 2.2f + x * 0.045f) * 2.2f + cosf(_time * 1.4f - x * 0.025f) * 1.2f;
-            int y = (int)(_waterY + wave);
-            canvas.drawLine(prevX, prevY + 1, x, y + 1, lineGlow);
-            canvas.drawLine(prevX, prevY, x, y, lineCore);
-            prevX = x;
-            prevY = y;
-        }
+    static uint16_t shade(uint16_t color, float light) {
+        int k = (int)(clampf(light, 0, 1) * 256);
+        return ((((color >> 11) * k) >> 8) << 11)
+             | (((((color >> 5) & 63) * k) >> 8) << 5)
+             | (((color & 31) * k) >> 8);
     }
 
-    void drawKelp(M5Canvas& canvas) {
-        for (int i = 0; i < NUM_KELP; ++i) {
-            const Kelp& k = _kelp[i];
-            float baseX = k.xNorm * _w;
-            float baseY = _h - 2.0f;
-            float segH = k.height / k.segments;
+    float surface(float x) const {
+        return _waterY + 1.8f * sinf(x * 0.041f - _time * 1.45f)
+                       + 0.9f * sinf(x * 0.084f + _time * 0.91f);
+    }
 
-            float px = baseX;
-            float py = baseY;
-            for (int s = 1; s <= k.segments; ++s) {
-                float ratio = (float)s / k.segments;
-                float sway = sinf(_time * 1.9f + k.phase + ratio * 2.4f) * (7.0f * ratio);
-                float nx = baseX + sway;
-                float ny = baseY - s * segH;
-                uint16_t col = (s >= k.segments - 2) ? k.colorTip : k.colorDim;
-                canvas.drawLine((int)px, (int)py, (int)nx, (int)ny, col);
-                if (s < k.segments - 1) {
-                    canvas.drawLine((int)px + 1, (int)py, (int)nx + 1, (int)ny, k.colorDim);
+    void drawOpenWater(M5Canvas& c) {
+        // Short overlapping shafts dissolve into black well above the reef.
+        for (int i = 0; i < 4; ++i) {
+            float phase = _time * 0.31f + i * 2.4f;
+            float x = _w * (0.09f + i * 0.26f) + sinf(phase) * 9;
+            float y = surface(x);
+            float drift = 2.6f + 1.4f * sinf(phase + 1);
+            float step = _h * (0.027f + 0.009f * cosf(phase));
+            for (int j = 0; j < 9; ++j) {
+                // A diffuse penumbra wraps the narrower, brighter part of each shaft.
+                for (int edge = 2; edge >= 0; --edge) {
+                    float half = 1 + (j + 1) * (0.16f + 0.33f * edge);
+                    float endHalf = half + 0.16f + 0.33f * edge;
+                    uint16_t ink = shade(rgb565(15, 38, 47), (1 - edge * 0.31f) * (9 - j) / 9);
+                    c.fillTriangle(x - half, y, x + half, y, x + drift - endHalf, y + step, ink);
+                    c.fillTriangle(x + half, y, x + drift + endHalf, y + step, x + drift - endHalf, y + step, ink);
                 }
-                px = nx;
-                py = ny;
+                x += drift;
+                y += step;
             }
-            // Glowing tip node
-            canvas.fillCircle((int)px, (int)py, 1, k.colorTip);
+        }
+        for (int i = 0; i < 25; ++i) {
+            float phase = i * 2.39f;
+            float x = fmodf(i * 47.0f + _time * (1.4f + (i % 3)), (float)_w);
+            float y = _h * (0.21f + ((i * 31) % 70) * 0.01f) + sinf(_time * 0.52f + phase) * 3;
+            float glow = 0.53f + 0.43f * sinf(_time * 1.2f + phase);
+            c.drawPixel(x, y, shade(rgb565(68, 158, 150), glow));
         }
     }
 
-    void drawRipples(M5Canvas& canvas) {
+    void drawWaterSurface(M5Canvas& c) {
+        float prev = surface(0);
+        for (int x = 0; x < _w; x += 5) {
+            int end = (x + 5 < _w) ? x + 5 : _w - 1;
+            float next = surface(end);
+            float glint = sinf(x * 0.072f + _time * 1.7f);
+            c.drawLine(x, prev + 2, end, next + 2, rgb565(0, 48, 68));
+            c.drawLine(x, prev, end, next, shade(rgb565(86, 220, 228), 0.63f + 0.33f * glint));
+            if (glint > 0.96f) c.drawLine(x, prev - 1, end, next - 1, rgb565(158, 237, 235));
+            prev = next;
+        }
+    }
+
+    void drawReef(M5Canvas& c) {
+        for (int layer = 0; layer < 2; ++layer) {
+            int last = _h;
+            for (int x = 0; x <= _w + 8; x += 8) {
+                int y = _h - 6 - (1 - layer) * 5 + 3 * sinf(x * 0.034f + layer * 2)
+                      + 2 * cosf(x * 0.081f);
+                if (x) {
+                    uint16_t col = layer ? rgb565(6, 31, 34) : rgb565(0, 17, 23);
+                    c.fillTriangle(x - 8, last, x, y, x, _h, col);
+                    c.fillTriangle(x - 8, last, x, _h, x - 8, _h, col);
+                    c.drawLine(x - 8, last, x, y, layer ? rgb565(12, 55, 56) : rgb565(4, 30, 36));
+                }
+                last = y;
+            }
+        }
+        for (int i = 0; i < 3; ++i) {
+            int root = _w * (0.11f + 0.38f * i);
+            int base = _h - 5 - 2 * i;
+            float sway = 1.5f * sinf(_time * 0.8f + i);
+            uint16_t col = i == 1 ? rgb565(72, 47, 96) : rgb565(112, 57, 64);
+            int x = root, y = base;
+            int lean = i == 1 ? -1 : 1;
+            for (int joint = 0; joint < 4; ++joint) {
+                int nx = root + lean * (joint + 1) + sway * joint * 0.35f;
+                int ny = y - 4 - (i + joint) % 3;
+                int side = (joint & 1) ? lean : -lean;
+                int fork = nx + side * (6 - joint);
+                c.drawLine(x, y, nx, ny, col);
+                c.drawLine(x, y, fork, ny + 1, col);
+                c.drawLine(fork, ny + 1, fork + side * 2, ny - 4, col);
+                c.drawLine(fork, ny + 1, fork + side * 5, ny - 1, col);
+                c.drawPixel(fork + side * 2, ny - 4, rgb565(193, 124, 134));
+                x = nx;
+                y = ny;
+            }
+            c.drawPixel(x, y - 1, rgb565(210, 153, 155));
+        }
+    }
+
+    void drawKelp(M5Canvas& c) {
+        for (const Kelp& k : _kelp) {
+            float root = k.xNorm * _w;
+            float px = root, py = _h - 3;
+            for (int i = 1; i <= k.segments; ++i) {
+                float t = (float)i / k.segments;
+                float bend = sinf(_time * 0.96f + k.phase - t * 2.8f);
+                float x = root + (bend * 7 + cosf(k.phase) * 5) * t;
+                float y = _h - 3 - k.height * t * (_h / 240.0f);
+                float reach = (i & 1 ? -1 : 1) * (10 - 5 * t);
+                uint16_t leaf = shade(k.colorDim, 0.6f + t * 0.4f);
+                c.drawLine(px, py, x, y, k.colorDim);
+                c.fillTriangle(px, py, px + reach * 0.59f, py - 1, x + reach + bend, y - 4, leaf);
+                c.fillTriangle(px, py, x + reach + bend, y - 4, px + reach * 0.32f, y - 1, leaf);
+                c.drawLine(px, py, x + reach + bend, y - 3, shade(k.colorTip, 0.32f + 0.22f * t));
+                px = x;
+                py = y;
+            }
+        }
+    }
+
+    void drawRipples(M5Canvas& c) {
         for (const auto& r : _ripples) {
             if (!r.active) continue;
-            int rx = (int)r.radius;
-            int ry = (int)(r.radius * 0.28f);
-            if (ry < 1) ry = 1;
-            canvas.drawEllipse((int)r.x, (int)r.y, rx, ry, r.color);
+            float fade = 1 - r.radius / r.maxRadius;
+            int ry = 1 + r.radius * 0.13f;
+            c.drawEllipse(r.x, r.y, r.radius, ry, shade(r.color, fade));
+            if (r.radius > 6) c.drawEllipse(r.x, r.y, r.radius - 5, ry - 1, shade(r.color, fade * 0.45f));
         }
     }
 
-    void drawPellets(M5Canvas& canvas) {
-        uint16_t halo = rgb565(130, 80, 0);
-        uint16_t core = rgb565(255, 225, 70);
+    void drawPellets(M5Canvas& c) {
         for (const auto& p : _pellets) {
             if (!p.active) continue;
-            canvas.fillCircle((int)p.x, (int)p.y, 3, halo);
-            canvas.fillCircle((int)p.x, (int)p.y, 2, core);
+            c.fillCircle(p.x, p.y, 3, rgb565(68, 35, 9));
+            c.fillCircle(p.x, p.y, 2, rgb565(207, 125, 40));
+            c.drawFastHLine(p.x - 1, p.y - 1, 2, rgb565(255, 231, 145));
         }
     }
 
-    void drawFish(M5Canvas& canvas) {
-        for (const auto& f : _fish) {
-            if (!f.active) continue;
-            const NeonPalette& pal = _palettes[f.paletteIdx];
+    struct Point { int x, y; };
 
-            int dir = (f.vx >= 0.0f) ? 1 : -1;
-            float rx = f.size;
-            float ry = f.size * 0.56f;
-            float wag = sinf(f.tailPhase) * (f.size * 0.36f);
-            int cx = (int)f.x;
-            int cy = (int)f.y;
+    // Work in body lengths. 'beam' is the visible breadth as the fish turns head on.
+    struct Pose {
+        float x, y, size, facing, beam, cosine, sine;
+        Point at(float u, float v, float breadth = 0) const {
+            float across = u * facing + breadth * beam;
+            return { (int)lroundf(x + size * (across * cosine - v * sine)),
+                     (int)lroundf(y + size * (across * sine + v * cosine)) };
+        }
+    };
 
-            // Tail fin coordinates (behind fish body)
-            int tailBaseX = cx - dir * (int)(rx * 0.85f);
-            int tailTipX  = cx - dir * (int)(rx * 1.75f);
-            int tailTopY  = cy - (int)(ry * 0.95f) + (int)wag;
-            int tailBotY  = cy + (int)(ry * 0.95f) + (int)wag;
+    static void tri(M5Canvas& c, Point a, Point b, Point d, uint16_t color) {
+        c.fillTriangle(a.x, a.y, b.x, b.y, d.x, d.y, color);
+    }
 
-            // Outer neon halo
-            canvas.fillTriangle(tailBaseX, cy, tailTipX - dir * 2, tailTopY - 1, tailTipX - dir * 2, tailBotY + 1, pal.glow);
-            canvas.fillEllipse(cx, cy, (int)rx + 2, (int)ry + 2, pal.glow);
+    static void line(M5Canvas& c, Point a, Point b, uint16_t color) {
+        c.drawLine(a.x, a.y, b.x, b.y, color);
+    }
 
-            // Dorsal fin
-            canvas.fillTriangle(
-                cx + dir * (int)(rx * 0.1f), cy - (int)(ry * 0.8f),
-                cx - dir * (int)(rx * 0.55f), cy - (int)(ry * 1.45f),
-                cx - dir * (int)(rx * 0.65f), cy - (int)(ry * 0.55f),
-                pal.stripe
-            );
+    static void quad(M5Canvas& c, Point a, Point b, Point d, Point e, uint16_t color) {
+        tri(c, a, b, d, color);
+        tri(c, a, d, e, color);
+    }
 
-            // Tail & core body
-            canvas.fillTriangle(tailBaseX, cy, tailTipX, tailTopY, tailTipX, tailBotY, pal.stripe);
-            canvas.fillEllipse(cx, cy, (int)rx, (int)ry, pal.body);
+    void drawFish(M5Canvas& c, const Fish& f) {
+        int species = f.paletteIdx % 3;
+        const NeonPalette& pal = _palettes[f.paletteIdx];
+        float light = 0.56f + f.depth * 0.44f;
+        float incline = f.pitch * f.facing;
+        Pose p { f.x, f.y, f.size * (0.95f + 0.40f * f.depth), f.facing,
+                 1 - fabsf(f.facing), cosf(incline), sinf(incline) };
+        uint16_t fin = shade(pal.glow, light);
+        uint16_t silk = shade(pal.body, light * 0.59f);
+        uint16_t pearl = shade(pal.stripe, light);
+        float beat = sinf(f.tailPhase);
+        float hinge = 0.15f * beat, tip = 0.35f * sinf(f.tailPhase - 0.9f);
+        Point root = p.at(-0.78f, 0), joint = p.at(-1.19f, hinge);
+        Point top = p.at(-1.84f, tip - 0.46f), low = p.at(-1.77f, tip + 0.49f);
 
-            // Neon inner glow / stripe
-            canvas.drawFastVLine(cx - dir * (int)(rx * 0.12f), cy - (int)(ry * 0.7f), (int)(ry * 1.4f), pal.stripe);
-            canvas.drawFastVLine(cx - dir * (int)(rx * 0.12f) + 1, cy - (int)(ry * 0.6f), (int)(ry * 1.2f), pal.stripe);
-
-            // Happy sparkle ring when recently fed
-            if (f.happyTimer > 0.0f) {
-                canvas.drawEllipse(cx, cy, (int)rx + 3, (int)ry + 3, rgb565(255, 240, 140));
+        if (f.happyTimer > 0) {
+            float t = f.happyTimer / 1.4f;
+            float pulse = t * (0.78f + 0.22f * cosf(t * 13));
+            float swell = 1.5f * (1 - cosf(t * 13));
+            int rx = p.size * (0.40f + 0.67f * fabsf(f.facing)) + swell;
+            int ry = p.size * (species == 0 ? 0.45f : 0.68f) + swell;
+            for (int rim = 3; rim >= 0; --rim) {
+                uint16_t mist = shade(pal.body, pulse * (4 - rim) * 0.055f);
+                if (mist) c.drawEllipse(p.x, p.y, rx + rim, ry + rim, mist);
             }
-
-            // Bright eye
-            int eyeX = cx + dir * (int)(rx * 0.48f);
-            int eyeY = cy - (int)(ry * 0.22f);
-            canvas.fillCircle(eyeX, eyeY, 2, TFT_WHITE);
-            canvas.drawPixel(eyeX + dir, eyeY, TFT_BLACK);
         }
+
+        quad(c, p.at(-0.69f, -0.16f), joint, p.at(-1.17f, hinge + 0.11f), p.at(-0.69f, 0.17f), silk);
+        if (species == 0) {
+            Point notch = p.at(-1.44f, tip);
+            tri(c, joint, p.at(-1.56f, tip - .38f), top, silk);
+            tri(c, joint, top, notch, fin);
+            tri(c, joint, notch, low, fin);
+            tri(c, joint, low, p.at(-1.48f, tip + .33f), silk);
+            line(c, joint, top, silk);
+            line(c, joint, low, silk);
+            tri(c, p.at(-0.58f, -0.28f), p.at(-0.49f, -0.66f), p.at(0.15f, -0.32f), silk);
+        } else if (species == 1) {
+            Point ribbon = p.at(-2.02f, tip + 0.22f);
+            quad(c, joint, p.at(-1.53f, tip - 0.22f), ribbon, p.at(-1.62f, tip + 0.30f), fin);
+            line(c, joint, ribbon, silk);
+            for (int side = -1; side <= 1; side += 2) {
+                Point peak = p.at(-0.69f, side * 1.31f + hinge * 0.35f);
+                Point fold = p.at(-.51f, side * .67f);
+                quad(c, p.at(0.45f, side * 0.24f), peak, fold, root, fin);
+                tri(c, peak, fold, p.at(-.88f, side * .92f + hinge), shade(silk, .65f));
+                line(c, p.at(0.39f, side * 0.35f), peak, silk);
+                line(c, p.at(-0.18f, side * 0.40f), peak, shade(silk, 0.65f));
+            }
+        } else {
+            Point outer = p.at(-1.73f, tip);
+            Point upper = p.at(-1.46f, tip - 0.36f), lower = p.at(-1.46f, tip + 0.36f);
+            Point rimTop = p.at(-1.66f, tip - .25f), rimBottom = p.at(-1.66f, tip + .24f);
+            quad(c, joint, upper, rimTop, outer, silk);
+            quad(c, joint, outer, rimBottom, lower, silk);
+            line(c, upper, rimTop, pearl);
+            line(c, rimTop, outer, pearl);
+            line(c, joint, outer, shade(pearl, .60f));
+            tri(c, p.at(-0.45f, 0.38f), p.at(-0.32f, 0.76f + hinge), p.at(0.04f, 0.44f), fin);
+            tri(c, p.at(-0.66f, -0.31f), p.at(-0.30f, -0.73f), p.at(0.38f, -0.45f), silk);
+        }
+
+        // Horizontal ribbons sculpt the silhouette and carry its markings over the flank.
+        struct HullRow { float y, rear, nose, breadth; };
+        static constexpr HullRow hull[3][8] = {
+            {{-.38f,-.24f,.16f,.12f},{-.33f,-.53f,.44f,.20f},{-.24f,-.73f,.69f,.26f},
+             {-.08f,-.92f,.96f,.32f},{.04f,-.93f,1.02f,.33f},{.20f,-.70f,.82f,.27f},
+             {.31f,-.45f,.54f,.19f},{.35f,-.14f,.25f,.08f}},
+            {{-.79f,-.18f,-.05f,.09f},{-.62f,-.34f,.20f,.18f},{-.39f,-.54f,.50f,.25f},
+             {-.10f,-.88f,.84f,.31f},{.10f,-.85f,.81f,.31f},{.34f,-.54f,.53f,.25f},
+             {.57f,-.31f,.23f,.17f},{.75f,-.13f,-.02f,.08f}},
+            {{-.57f,-.20f,.32f,.15f},{-.51f,-.49f,.58f,.26f},{-.37f,-.73f,.85f,.34f},
+             {-.13f,-.87f,.99f,.41f},{.12f,-.86f,1.00f,.42f},{.36f,-.68f,.87f,.36f},
+             {.50f,-.45f,.63f,.25f},{.57f,-.16f,.34f,.14f}}
+        };
+        static constexpr float tones[] = {.75f, .88f, .98f, .91f, .74f, .59f, .48f};
+        float nearSide = f.facing >= 0 ? 1 : -1;
+        Point back{}, front{}, bandLeft[2]{}, bandRight[2]{};
+        for (int j = 0; j < 8; ++j) {
+            const HullRow& row = hull[species][j];
+            Point a = p.at(row.rear, row.y, -nearSide * row.breadth);
+            Point b = p.at(row.nose, row.y, nearSide * row.breadth);
+            if (j) {
+                uint16_t ink = species == 0 && j == 4 ? pearl : shade(pal.body, tones[j - 1] * light);
+                // Both edge labels reverse together when yaw passes through zero.
+                quad(c, back, front, b, a, ink);
+            }
+            if (species != 0) {
+                for (int n = 0; n < 2; ++n) {
+                    float span = row.nose - row.rear;
+                    float curve = row.y * row.y * (n ? 0.45f : -0.38f);
+                    float u = row.rear + span * ((n ? 0.68f : 0.31f) + curve);
+                    float w = span * (species == 1 ? .045f : .067f);
+                    Point left = p.at(u - w, row.y), right = p.at(u + w, row.y);
+                    if (j) {
+                        quad(c, bandLeft[n], bandRight[n], right, left, species == 1 ? fin : shade(pearl, .80f));
+                        line(c, bandLeft[n], left, species == 1 ? shade(pearl, .73f) : pearl);
+                    }
+                    bandLeft[n] = left;
+                    bandRight[n] = right;
+                }
+            }
+            back = a;
+            front = b;
+        }
+        line(c, p.at(-0.42f, hull[species][0].y + .025f), p.at(0.16f, hull[species][0].y), pearl);
+        // A broken iridescent highlight along the tetra’s lateral stripe.
+        if (species == 0) {
+            line(c, p.at(-.65f, -.12f), p.at(-.09f, -.15f), shade(pal.stripe, light));
+            line(c, p.at(-.08f, -.15f), p.at(.46f, -.12f), shade(TFT_WHITE, light * .88f));
+        }
+        line(c, p.at(.36f, -.18f), p.at(.29f, .05f), shade(pal.glow, light));
+        line(c, p.at(.29f, .05f), p.at(.35f, .20f), silk);
+        Point finRoot = p.at(.21f, .10f);
+        Point flutter = p.at(-.22f, .25f + .16f * sinf(2 * f.tailPhase), .16f);
+        tri(c, finRoot, flutter, p.at(-.05f, .32f), silk);
+        line(c, finRoot, flutter, pearl);
+
+        Point eye = p.at(species == 1 ? .48f : .64f, -.14f, .17f);
+        int r = p.size > 14 ? 2 : 1;
+        c.fillCircle(eye.x, eye.y, r, pearl);
+        c.drawPixel(eye.x, eye.y, rgb565(4, 10, 17));
+        c.drawPixel(eye.x, eye.y - 1, shade(TFT_WHITE, light));
     }
 
-    void drawBubbles(M5Canvas& canvas) {
-        uint16_t colRing = rgb565(75, 225, 255);
+    void drawBubbles(M5Canvas& c) {
         for (const auto& b : _bubbles) {
             if (!b.active) continue;
             int r = (int)b.radius;
-            canvas.drawCircle((int)b.x, (int)b.y, r, colRing);
-            if (r >= 2) {
-                canvas.drawPixel((int)b.x - r / 2, (int)b.y - r / 2, TFT_WHITE);
-            }
+            c.drawCircle(b.x, b.y, r, rgb565(16, 75, 91));
+            c.drawPixel(b.x - r / 2, b.y - r, rgb565(125, 205, 212));
         }
     }
 
-    void drawSparkles(M5Canvas& canvas) {
+    void drawSparkles(M5Canvas& c) {
         for (const auto& s : _sparkles) {
             if (!s.active) continue;
-            canvas.drawPixel((int)s.x, (int)s.y, s.color);
-            canvas.drawPixel((int)s.x + 1, (int)s.y, TFT_WHITE);
+            float fade = s.life / s.duration;
+            c.drawPixel(s.x, s.y, shade(s.color, fade));
+            if (fade > 0.45f) c.drawPixel(s.x + 1, s.y, shade(s.color, fade * 0.53f));
         }
     }
 };

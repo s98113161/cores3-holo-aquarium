@@ -1,588 +1,610 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>HoloAquarium 藍牙傾斜飼料罐</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e9ede5">
+  <title>HoloAquarium · 飼料瓶</title>
   <style>
     :root {
-      --bg: #050811;
-      --card: rgba(15, 24, 42, 0.78);
-      --border: rgba(0, 240, 255, 0.22);
-      --cyan: #00f0ff;
-      --gold: #ffcf4a;
-      --pink: #ff3cc7;
-      --mint: #3effa2;
-      --text: #e6f4ff;
-      --muted: #7f97b5;
+      color-scheme: light;
+      --ink: #193d35; --muted: #536c62; --line: #c6d0c4;
+      --paper: #f8f8ef; --sea: #133f36; --gold: #eed39b;
+      font: 15px/1.5 "DM Sans", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      color: var(--ink); background: #e9ede5;
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
-      background: radial-gradient(circle at 50% 0%, #0b1c36 0%, var(--bg) 62%);
-      color: var(--text);
-      display: flex;
-      justify-content: center;
-      padding: 16px 14px 36px;
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1000px; margin: 0 auto; padding: clamp(18px, 5vw, 60px) clamp(16px, 4vw, 40px); }
+    header, .panel-head, .range-label, .stage-foot, .status, .brand {
+      display: flex; align-items: center; justify-content: space-between;
     }
-    .app {
-      width: 100%;
-      max-width: 430px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
+    header { border-bottom: 1px solid #9aada1; padding-bottom: 18px; margin-bottom: 22px; }
+    h1, h2, p { margin: 0; }
+    .brand { gap: 12px; }
+    .mark { width: 24px; height: 24px; position: relative; transform: rotate(-30deg) skewY(4deg);
+      border: 1.5px solid currentColor; background: linear-gradient(60deg, transparent 47%, currentColor 48% 51%, transparent 52%); }
+    h1 { font: 500 clamp(27px, 4vw, 40px)/1.15 "Baskervville", Georgia, serif; letter-spacing: -.055em; }
+    .status { gap: 8px; font-size: .85rem; color: var(--muted); }
+    .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #8c9991; }
+    .status[data-state="已連線"]::before { background: #298467; box-shadow: 0 0 0 3px #d2e2d5; }
+    .status[data-state="搜尋中"]::before { background: #ba9145; }
+    .deck { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
+    .instrument, aside { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+    .stage { background: radial-gradient(ellipse at 47% 44%, #24584e 0%, #143e36 54%, #0e302a 100%); color: #f3f2dd; position: relative; }
+    .panel-head { padding: 17px 20px 0; }
+    h2 { font-size: .94rem; font-weight: 600; letter-spacing: .07em; }
+    .count, output, time { font-variant-numeric: tabular-nums; }
+    .count { font-size: .78rem; color: #cbdbcb; }
+    canvas { width: 100%; height: clamp(244px, 32vw, 320px); display: block; touch-action: none; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    .stage-foot { justify-content: center; padding: 4px 12px 16px; color: #c2d0be; font-size: .76rem; letter-spacing: .04em; }
+    .adjust, aside section { padding: 17px 20px; }
+    .range-label { font-size: .84rem; }
+    output { color: var(--muted); }
+    input { display: block; width: 100%; margin: 6px 0 12px; height: 22px; accent-color: #446e5e; cursor: pointer; }
+    button { font: inherit; color: inherit; cursor: pointer; min-height: 43px; border: 1px solid var(--line);
+      background: transparent; border-radius: 7px; transition: background .15s, border-color .15s; }
+    button:hover { background: #e9eee3; }
+    button:active { background: #dce6d8; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #8b6928; outline-offset: 3px; }
+    button:disabled { opacity: .58; cursor: default; }
+    #pour { width: 100%; background: var(--gold); color: #403518; border-color: #cbb27f; font-weight: 600; }
+    #pour:hover { background: #e7c78a; }
+    aside section + section { border-top: 1px solid var(--line); }
+    aside h2 { margin-bottom: 12px; }
+    .controls, .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .controls button, .modes button { font-size: .86rem; }
+    .modes button[aria-pressed="true"], #sensor[aria-pressed="true"] { color: #f5f7e9; background: var(--sea); border-color: var(--sea); }
+    #sound { grid-column: 1 / -1; }
+    .note { font-size: .76rem; color: var(--muted); margin: 10px 0 0; }
+    .journal { margin-top: 20px; border-top: 1px solid #acbcb0; padding: 14px 2px 0; }
+    .journal h2 { color: var(--muted); }
+    #log { list-style: none; margin: 8px 0 0; padding: 0; max-height: 6.6rem; overflow: auto; font-size: .83rem; }
+    #log li { padding: 4px 0; display: flex; gap: 16px; }
+    time { font: .75rem/1.7 "IBM Plex Mono", ui-monospace, monospace; color: var(--muted); }
+    @media (max-width: 650px) {
+      main { max-width: 480px; }
+      .deck { grid-template-columns: 1fr; gap: 12px; }
+      header { margin-bottom: 14px; }
+      .adjust, aside section { padding: 14px 16px; }
     }
-    .header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 4px 2px;
-    }
-    .title {
-      font-size: 1.15rem;
-      font-weight: 700;
-      letter-spacing: 0.4px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .badge {
-      font-size: 0.75rem;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(255,255,255,0.16);
-      background: rgba(255,255,255,0.06);
-      color: var(--muted);
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .badge.connected {
-      border-color: rgba(62, 255, 162, 0.5);
-      background: rgba(62, 255, 162, 0.12);
-      color: var(--mint);
-    }
-    .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: currentColor;
-      box-shadow: 0 0 8px currentColor;
-    }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 16px;
-      backdrop-filter: blur(12px);
-    }
-    .btn-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-    button {
-      border: 1px solid rgba(0, 240, 255, 0.35);
-      background: rgba(0, 240, 255, 0.12);
-      color: var(--text);
-      border-radius: 12px;
-      padding: 12px 14px;
-      font-size: 0.92rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.15s ease;
-    }
-    button:active { transform: scale(0.96); }
-    button.primary {
-      background: linear-gradient(135deg, rgba(0, 240, 255, 0.3), rgba(62, 255, 162, 0.25));
-      border-color: var(--cyan);
-      box-shadow: 0 0 18px rgba(0, 240, 255, 0.22);
-    }
-    button.gold {
-      background: linear-gradient(135deg, rgba(255, 207, 74, 0.28), rgba(255, 120, 40, 0.24));
-      border-color: var(--gold);
-      color: #fff6d6;
-    }
-    button.ghost {
-      background: rgba(255, 255, 255, 0.05);
-      border-color: rgba(255, 255, 255, 0.14);
-      font-size: 0.84rem;
-      padding: 10px 8px;
-    }
-    button.ghost.active {
-      border-color: var(--cyan);
-      background: rgba(0, 240, 255, 0.2);
-      color: #ffffff;
-    }
-
-    /* Interactive Feeder Stage */
-    .stage {
-      position: relative;
-      height: 250px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-      border-radius: 14px;
-      background: radial-gradient(circle at 50% 45%, rgba(0, 240, 255, 0.1), rgba(0,0,0,0.45) 75%);
-      border: 1px dashed rgba(0, 240, 255, 0.22);
-      cursor: pointer;
-      user-select: none;
-    }
-    .bottle-wrap {
-      width: 96px;
-      height: 146px;
-      position: relative;
-      transition: transform 0.08s linear;
-      transform-origin: 50% 50%;
-    }
-    .bottle-cap {
-      width: 56px;
-      height: 22px;
-      margin: 0 auto;
-      border-radius: 8px 8px 3px 3px;
-      background: linear-gradient(180deg, #ffde7a, #d89014);
-      box-shadow: 0 0 14px rgba(255, 207, 74, 0.45);
-      position: relative;
-    }
-    .bottle-cap::after {
-      content: "";
-      position: absolute;
-      inset: 4px 10px;
-      border-top: 2px dotted rgba(60, 30, 0, 0.65);
-    }
-    .bottle-body {
-      width: 84px;
-      height: 118px;
-      margin: 2px auto 0;
-      border-radius: 16px 16px 20px 20px;
-      border: 2px solid rgba(0, 240, 255, 0.65);
-      background: linear-gradient(180deg, rgba(0, 240, 255, 0.08) 0%, rgba(255, 195, 55, 0.35) 55%, rgba(255, 150, 25, 0.6) 100%);
-      box-shadow: inset 0 0 18px rgba(0, 240, 255, 0.22), 0 0 24px rgba(0, 240, 255, 0.16);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-    }
-    .bottle-label {
-      font-size: 0.72rem;
-      font-weight: 800;
-      letter-spacing: 1px;
-      color: #fff7d6;
-      text-shadow: 0 0 8px rgba(255, 207, 74, 0.8);
-    }
-    .bottle-sub {
-      font-size: 0.66rem;
-      color: rgba(255, 255, 255, 0.75);
-    }
-    .pellet-layer {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-    }
-    .falling-pellet {
-      position: absolute;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--gold);
-      box-shadow: 0 0 10px var(--gold);
-      animation: dropPellet 0.65s ease-in forwards;
-    }
-    @keyframes dropPellet {
-      0%   { opacity: 1; transform: translate(0, 0) scale(1); }
-      100% { opacity: 0; transform: translate(var(--dx, 0px), 125px) scale(0.7); }
-    }
-    .stage-hint {
-      position: absolute;
-      bottom: 10px;
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
-
-    .metrics {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      margin-top: 12px;
-      text-align: center;
-    }
-    .metric {
-      background: rgba(0, 0, 0, 0.32);
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 10px;
-      padding: 8px 4px;
-    }
-    .metric .k { font-size: 0.68rem; color: var(--muted); }
-    .metric .v { font-size: 0.96rem; font-weight: 700; color: var(--cyan); margin-top: 2px; }
-
-    .slider-box {
-      margin-top: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .slider-label {
-      display: flex;
-      justify-content: space-between;
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
-    input[type="range"] {
-      width: 100%;
-      accent-color: var(--cyan);
-    }
-
-    .section-title {
-      font-size: 0.82rem;
-      font-weight: 700;
-      color: var(--muted);
-      margin-bottom: 10px;
-      letter-spacing: 0.5px;
-    }
-    .mode-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-    .action-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      margin-top: 10px;
-    }
-    .log {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.74rem;
-      color: #9bc3e8;
-      background: rgba(0, 0, 0, 0.42);
-      border-radius: 10px;
-      padding: 10px;
-      max-height: 92px;
-      overflow-y: auto;
-      line-height: 1.45;
-    }
-    .tip {
-      font-size: 0.76rem;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-    .tip b { color: var(--text); }
   </style>
 </head>
 <body>
-  <div class="app">
-    <div class="header">
-      <div class="title">🐠 HoloAquarium 飼料罐</div>
-      <div id="bleBadge" class="badge"><span class="dot"></span><span id="bleText">未連線</span></div>
-    </div>
-
-    <!-- Connection & Sensor Activation -->
-    <div class="card">
-      <div class="btn-row">
-        <button id="btnConnect" class="primary">📶 連線魚缸 BLE</button>
-        <button id="btnSensor">🧭 啟用傾斜感應</button>
-      </div>
-      <div class="tip" style="margin-top:10px;">
-        <b>iPhone 使用方式：</b>請用免費 App <b>Bluefy</b> 瀏覽器開啟此網頁（HTTPS），先點「連線魚缸 BLE」選 <code>HoloAquarium-S3</code>，再點「啟用傾斜感應」。若傾斜權限被擋，也可以直接<b>點擊飼料罐</b>或拉動下方角度滑桿！
-      </div>
-    </div>
-
-    <!-- Interactive Bottle -->
-    <div class="card">
-      <div id="stage" class="stage" title="點一下直接倒飼料">
-        <div id="pelletLayer" class="pellet-layer"></div>
-        <div id="bottle" class="bottle-wrap">
-          <div class="bottle-cap"></div>
-          <div class="bottle-body">
-            <div class="bottle-label">NEON FOOD</div>
-            <div class="bottle-sub">傾斜 / 搖晃 / 點擊</div>
-          </div>
+  <main>
+    <header>
+      <div class="brand"><span class="mark" aria-hidden="true"></span><h1>HoloAquarium</h1></div>
+      <span id="status" class="status" role="status">未連線</span>
+    </header>
+    <div class="deck">
+      <section class="instrument" aria-labelledby="jar-title">
+        <div class="stage">
+          <div class="panel-head"><h2 id="jar-title">飼料瓶</h2><span class="count">已撒 <span id="total">0</span> 顆</span></div>
+          <canvas id="tank" aria-label="飼料瓶"></canvas>
+          <p class="stage-foot">傾斜手機、拖曳或輕點瓶身</p>
         </div>
-        <div class="stage-hint" id="stageHint">把手機像飼料罐一樣傾斜超過 45° 並輕搖！</div>
-      </div>
-
-      <div class="metrics">
-        <div class="metric"><div class="k">傾斜角</div><div class="v" id="valTilt">0°</div></div>
-        <div class="metric"><div class="k">搖晃力道</div><div class="v" id="valShake">0.0</div></div>
-        <div class="metric"><div class="k">已倒次數</div><div class="v" id="valCount">0</div></div>
-      </div>
-
-      <div class="slider-box">
-        <div class="slider-label">
-          <span>手動模擬傾斜角度（無陀螺儀時備援）</span>
-          <span id="simAngleText">0°</span>
+        <div class="adjust">
+          <div class="range-label"><label for="angle">瓶身角度</label><output id="degrees" for="angle">0°</output></div>
+          <input id="angle" type="range" min="-135" max="135" step="1" value="0">
+          <button id="pour">撒飼料</button>
         </div>
-        <input id="tiltSlider" type="range" min="-135" max="135" value="0" />
-      </div>
-
-      <button id="btnPourNow" class="gold" style="width:100%; margin-top:10px;">✨ 馬上搖一下倒飼料</button>
+      </section>
+      <aside>
+        <section class="controls" aria-label="連線與感應">
+          <button id="connect">連線藍牙</button><button id="sensor" aria-pressed="false">傾斜感應</button>
+          <p id="bluefy" class="note" style="grid-column:1/-1" hidden>iPhone 可用 Bluefy 連線藍牙。</p>
+        </section>
+        <section><h2>顯示模式</h2><div class="modes">
+          <button data-mode="0" aria-pressed="true">一般螢幕</button><button data-mode="1" aria-pressed="false">30mm 稜鏡</button>
+          <button data-mode="2" aria-pressed="false">25mm 稜鏡</button><button data-mode="3" aria-pressed="false">左右鏡像</button>
+        </div></section>
+        <section class="controls" aria-label="魚缸控制">
+          <button id="tap">敲缸</button><button id="add">加一條魚</button><button id="sound" aria-pressed="true">音效 開</button>
+        </section>
+      </aside>
     </div>
-
-    <!-- Remote Aquarium Controls -->
-    <div class="card">
-      <div class="section-title">🧊 分光稜鏡顯示模式（遠端切換，不用碰魚缸）</div>
-      <div class="mode-grid">
-        <button class="ghost active" data-mode="0">一般直看 320×240</button>
-        <button class="ghost" data-mode="1">30mm 稜鏡 (上下鏡像)</button>
-        <button class="ghost" data-mode="2">25mm 稜鏡 (HoloCubic)</button>
-        <button class="ghost" data-mode="3">30mm 稜鏡 (左右鏡像)</button>
-      </div>
-
-      <div class="action-grid">
-        <button id="btnTap" class="ghost">✊ 敲魚缸</button>
-        <button id="btnAddFish" class="ghost">🐟 +1 條魚</button>
-        <button id="btnSound" class="ghost active">🔊 音效:開</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="section-title">📡 傳送紀錄（同時支援同步本機模擬器）</div>
-      <div id="logBox" class="log">準備就緒。你可以先點上方飼料罐測試！</div>
-    </div>
-  </div>
-
+    <section class="journal"><h2>紀錄</h2><ol id="log"><li id="empty">尚無紀錄</li></ol></section>
+  </main>
   <script>
-    const BLE_DEVICE_NAME   = 'HoloAquarium-S3';
-    const BLE_SERVICE_UUID  = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-    const BLE_CMD_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const BLE_NAME = 'HoloAquarium-S3';
+    const SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    const COMMAND = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+    const channel = 'BroadcastChannel' in window ? new BroadcastChannel('holo-aquarium-sim') : null;
+    const encoder = new TextEncoder();
+    let link = null;
 
-    let bleDevice = null;
-    let bleChar = null;
-    let sensorEnabled = false;
-    let soundOn = true;
-    let feedTotal = 0;
-    let lastPourAt = 0;
-    let currentTiltDeg = 0;
-    let currentRollNorm = 50;
-    let currentShake = 0;
-
-    // BroadcastChannel allows feeding simulator.html opened in another tab on the same PC!
-    const simChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('holo-aquarium-sim') : null;
-
-    const elBleBadge = document.getElementById('bleBadge');
-    const elBleText  = document.getElementById('bleText');
-    const elBottle   = document.getElementById('bottle');
-    const elPellets  = document.getElementById('pelletLayer');
-    const elTilt     = document.getElementById('valTilt');
-    const elShake    = document.getElementById('valShake');
-    const elCount    = document.getElementById('valCount');
-    const elLog      = document.getElementById('logBox');
-    const elSlider   = document.getElementById('tiltSlider');
-    const elSimAngle = document.getElementById('simAngleText');
-
-    function log(msg) {
-      const t = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-      elLog.textContent = `[${t}] ${msg}\n` + elLog.textContent.slice(0, 900);
+    function log(message) {
+      $('empty')?.remove();
+      const row = document.createElement('li');
+      const stamp = document.createElement('time');
+      stamp.textContent = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+      const label = document.createElement('span');
+      label.textContent = message;
+      row.append(stamp, label);
+      $('log').prepend(row);
+      if ($('log').children.length > 12) $('log').lastElementChild.remove();
+      return label;
     }
 
-    function setConnected(ok, label) {
-      elBleBadge.classList.toggle('connected', ok);
-      elBleText.textContent = label;
+    function toWire(command) {
+      if (typeof command === 'string') return command;
+      return 'FEED:' + Math.min(8, command.count) + ':' + Math.round(command.sumX / command.count)
+        + ':' + Math.max(1, Math.round(command.sumStrength / command.count));
     }
 
-    // Send ASCII command to CoreS3-Lite BLE & local simulator channel
-    async function sendCommand(cmd) {
-      if (simChannel) {
-        simChannel.postMessage({ cmd });
-      }
-      if (!bleChar) return;
+    async function drain(session) {
+      session.writing = true;
       try {
-        const bytes = new TextEncoder().encode(cmd);
-        if (bleChar.writeValueWithoutResponse) {
-          await bleChar.writeValueWithoutResponse(bytes);
+        while (link === session && session.queue.length) {
+          const item = session.queue[0];
+          if (typeof item !== 'string') {
+            const wait = session.lastFeed + 240 - performance.now();
+            if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+            if (link !== session) break;
+            session.lastFeed = performance.now();
+          }
+          const bytes = encoder.encode(toWire(item));
+          if (typeof item === 'string' || item.count <= 8) session.queue.shift();
+          else {
+            const left = (item.count - 8) / item.count;
+            item.sumX *= left; item.sumStrength *= left; item.count -= 8;
+          }
+          const rx = session.rx;
+          if (rx.writeValueWithoutResponse && rx.properties.writeWithoutResponse) await rx.writeValueWithoutResponse(bytes);
+          else await rx.writeValue(bytes);
+        }
+      } catch {
+        if (session === link) { log('藍牙傳送失敗'); session.device.gatt.disconnect(); }
+      } finally { session.writing = false; }
+    }
+
+    function send(command) {
+      channel?.postMessage({ cmd: toWire(command) });
+      if (!link) return;
+      // On a slow radio, combine adjacent feed batches while preserving control order.
+      const tail = link.queue[link.queue.length - 1];
+      if (typeof command !== 'string' && tail && typeof tail !== 'string') {
+        tail.count += command.count; tail.sumX += command.sumX; tail.sumStrength += command.sumStrength;
+      } else link.queue.push(command);
+      if (!link.writing) drain(link);
+    }
+
+    function status(label) {
+      $('status').textContent = label;
+      $('status').dataset.state = label;
+    }
+
+    $('bluefy').hidden = !!navigator.bluetooth;
+    $('connect').disabled = !navigator.bluetooth;
+    $('connect').onclick = async () => {
+      if (link) { link.device.gatt.disconnect(); return; }
+      $('connect').disabled = true;
+      status('搜尋中');
+      let device;
+      try {
+        device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: BLE_NAME }, { services: [SERVICE] }], optionalServices: [SERVICE]
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE);
+        const rx = await service.getCharacteristic(COMMAND);
+        link = { device, rx, queue: [], writing: false, lastFeed: -Infinity };
+        device.addEventListener('gattserverdisconnected', () => {
+          link = null;
+          status('已斷線');
+          $('connect').textContent = '連線藍牙';
+          log('藍牙已斷線');
+        }, { once: true });
+        status('已連線');
+        $('connect').textContent = '中斷連線';
+        log('已連線 ' + (device.name || BLE_NAME));
+      } catch (err) {
+        if (device?.gatt.connected) device.gatt.disconnect();
+        status('未連線');
+        if (err.name !== 'NotFoundError') log('藍牙連線失敗');
+      } finally { $('connect').disabled = false; }
+    };
+
+    document.querySelectorAll('[data-mode]').forEach(button => {
+      button.onclick = () => {
+        document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b === button));
+        send('MODE:' + button.dataset.mode);
+        log('切換為 ' + button.textContent);
+      };
+    });
+    $('tap').onclick = () => { send('TAP'); log('敲缸'); };
+    $('add').onclick = () => { send('ADD_FISH'); log('加了一條魚'); };
+    $('sound').onclick = () => {
+      const on = $('sound').getAttribute('aria-pressed') !== 'true';
+      $('sound').setAttribute('aria-pressed', on);
+      $('sound').textContent = on ? '音效 開' : '音效 關';
+      send('SOUND:' + Number(on));
+      log(on ? '已開啟音效' : '已關閉音效');
+    };
+
+    const canvas = $('tank'), ctx = canvas.getContext('2d');
+    const slider = $('angle');
+    const rad = Math.PI / 180;
+    let width, height, dpr, cx, cy, scale, floor;
+    let angle = 0, velocity = 0, manual = 0, sensorAngle = 0, rawTilt = 0;
+    let jolt = 0, joltVelocity = 0, energy = 0, flickTime = 0, flickSide = 1;
+    let sensing = false, drag = null, sliding = false;
+
+    function orientation(e) {
+      if (e.gamma == null || e.beta == null) return;
+      const beta = e.beta * rad, gamma = e.gamma * rad;
+      const screenAngle = (window.screen.orientation?.angle ?? window.orientation ?? 0) * rad;
+      const gx = Math.sin(gamma) * Math.cos(beta), gy = Math.sin(beta);
+      const side = gx * Math.cos(screenAngle) + gy * Math.sin(screenAngle);
+      rawTilt = clamp(Math.atan2(side, Math.cos(beta) * Math.cos(gamma)) / rad, -135, 135);
+    }
+
+    let lastShake = -Infinity;
+    function motion(e) {
+      const linear = e.acceleration?.x != null;
+      const a = linear ? e.acceleration : e.accelerationIncludingGravity;
+      if (!a || a.x == null) return;
+      const kick = Math.abs(Math.hypot(a.x, a.y, a.z) - (linear ? 0 : 9.81));
+      if (kick < 3.4 || performance.now() - lastShake < 100) return;
+      lastShake = performance.now();
+      energy = clamp(energy + kick * .052, 0, 1);
+      joltVelocity -= 70 * energy;
+      velocity += (angle < 0 ? -1 : 1) * energy * 1.2;
+    }
+
+    function setSensor(on) {
+      sensing = on;
+      (on ? window.addEventListener : window.removeEventListener).call(window, 'deviceorientation', orientation);
+      (on ? window.addEventListener : window.removeEventListener).call(window, 'devicemotion', motion);
+      $('sensor').textContent = on ? '感應中' : '傾斜感應';
+      $('sensor').setAttribute('aria-pressed', on);
+    }
+    $('sensor').onclick = async () => {
+      if (sensing) { manual = 0; setSensor(false); return; }
+      if (!window.DeviceOrientationEvent) { log('這個裝置無法感應傾斜'); return; }
+      $('sensor').disabled = true;
+      try {
+        const permissions = await Promise.all([window.DeviceOrientationEvent, window.DeviceMotionEvent]
+          .map(type => type?.requestPermission ? type.requestPermission() : 'granted'));
+        if (permissions[0] !== 'granted') { log('未取得傾斜感應權限'); return; }
+        rawTilt = sensorAngle = angle / rad;
+        setSensor(true);
+      } catch { log('無法啟用傾斜感應'); }
+      finally { $('sensor').disabled = false; }
+    };
+
+    function flick() {
+      flickSide = angle < -0.05 ? -1 : 1;
+      flickTime = .68;
+      energy = Math.max(energy, .36);
+      joltVelocity -= 32;
+    }
+    $('pour').onclick = flick;
+    slider.oninput = () => {
+      if (sensing) setSensor(false);
+      manual = Number(slider.value);
+      flickTime = 0;
+    };
+    slider.onkeydown = e => {
+      if (!sensing && !flickTime && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        slider.value = manual;
+      }
+    };
+    slider.onpointerdown = () => { sliding = true; };
+    window.addEventListener('pointerup', () => { sliding = false; });
+    window.addEventListener('pointercancel', () => { sliding = false; });
+
+    canvas.onpointerdown = e => {
+      if (drag || e.button !== 0) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left - cx) / scale, y = (e.clientY - rect.top - cy) / scale - jolt;
+      const localX = x * Math.cos(angle) + y * Math.sin(angle);
+      const localY = y * Math.cos(angle) - x * Math.sin(angle);
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: angle / rad, target: angle / rad,
+        moved: false, hit: Math.abs(localX) < 46 && localY > -88 && localY < 80 };
+      canvas.setPointerCapture(e.pointerId);
+    };
+    canvas.onpointermove = e => {
+      if (drag?.id !== e.pointerId) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.hypot(dx, dy) > 4) drag.moved = true;
+      if (drag.moved) {
+        flickTime = 0;
+        drag.target = clamp(drag.start + dx * 1.45 / scale, -135, 135);
+      }
+    };
+    function release(e) {
+      if (drag?.id !== e.pointerId) return;
+      if (e.type === 'pointerup' && !drag.moved && drag.hit) flick();
+      drag = null;
+    }
+    canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = release;
+
+    // Bottle-local coordinates. The cap artwork and emitter use the same apertures.
+    const holes = [{ x: -12, y: -80 }, { x: 0, y: -82 }, { x: 12, y: -80 }];
+    const glass = new Path2D();
+    glass.moveTo(-22, -64);
+    glass.lineTo(-22, -56);
+    glass.bezierCurveTo(-22, -46, -41, -48, -41, -29);
+    glass.lineTo(-41, 55);
+    glass.bezierCurveTo(-41, 69, -38, 75, -26, 76);
+    glass.quadraticCurveTo(0, 79, 26, 76);
+    glass.bezierCurveTo(38, 75, 41, 69, 41, 55);
+    glass.lineTo(41, -29);
+    glass.bezierCurveTo(41, -48, 22, -46, 22, -56);
+    glass.lineTo(22, -64);
+    glass.closePath();
+
+    function ellipse(g, x, y, rx, ry, color) {
+      g.fillStyle = color;
+      g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 2 * Math.PI); g.fill();
+    }
+    function gradient(g, left, right, stops) {
+      const fill = g.createLinearGradient(left, 0, right, 0);
+      for (const [offset, color] of stops) fill.addColorStop(offset, color);
+      return fill;
+    }
+
+    let glassBack, glassFront, grainAtlas;
+    function jarLayer(front) {
+      const layer = document.createElement('canvas');
+      const res = Math.max(1, Math.ceil(dpr * scale));
+      layer.width = 100 * res;
+      layer.height = 180 * res;
+      const g = layer.getContext('2d');
+      g.scale(res, res); g.translate(50, 90);
+      if (!front) {
+        g.fillStyle = gradient(g, -42, 42, [[0, '#70968b'], [.08, '#3e6c61'], [.24, '#688d80'],
+          [.55, '#486f61'], [.86, '#355d52'], [1, '#91aea0']]);
+        g.globalAlpha = .75; g.fill(glass);
+        return layer;
+      }
+      g.strokeStyle = '#b5cbb6'; g.lineWidth = 1.3; g.stroke(glass);
+      g.save(); g.clip(glass);
+      g.fillStyle = gradient(g, -41, 41, [[0, '#d8f4e150'], [.09, '#d8f4e108'], [.18, '#efffe727'],
+        [.24, '#e6f7df07'], [.77, '#072c2306'], [.91, '#bcdbc22b'], [1, '#f5ffdb42']]);
+      g.fillRect(-42, -66, 84, 145);
+      g.strokeStyle = '#e6f1d98c'; g.lineWidth = 2; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(-32, 19); g.lineTo(-32, -27); g.quadraticCurveTo(-32, -37, -25, -40); g.stroke();
+      g.strokeStyle = '#dcedd087'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(-30, 67); g.quadraticCurveTo(0, 76, 32, 66); g.stroke();
+      for (let i = 0; i < 8; i++) g.fillRect(25, -21 + i * 10, i % 2 ? 4 : 7, 1);
+      // Etched fish on the glass.
+      g.strokeStyle = '#eaf4d5b0';
+      g.beginPath(); g.moveTo(-13, -9); g.quadraticCurveTo(-4, -19, 8, -10);
+      g.quadraticCurveTo(0, 0, -13, -9); g.lineTo(-19, -3); g.lineTo(-19, -15); g.closePath(); g.stroke();
+      ellipse(g, 3, -10, 1, 1, '#eaf4d5');
+      g.restore();
+
+      ellipse(g, 0, -61, 26, 5, '#243f33');
+      g.fillStyle = gradient(g, -27, 27, [[0, '#8e7043'], [.12, '#c7ab72'], [.29, '#f0dba1'],
+        [.49, '#d7ba7b'], [.80, '#a08453'], [1, '#d5b978']]);
+      g.fillRect(-27, -80, 54, 17);
+      ellipse(g, 0, -63, 27, 4, g.fillStyle);
+      for (let x = -25; x < 26; x += 2.4) {
+        g.fillStyle = '#56452255';
+        g.fillRect(x, -77, .75, 12 + 2 * Math.cos(x / 19));
+      }
+      ellipse(g, 0, -80, 27, 6.1, '#b89b63');
+      ellipse(g, 0, -80.7, 25.7, 4.9, '#ebd9a3');
+      for (const h of holes) {
+        ellipse(g, h.x, h.y + .65, 2.65, 1.55, '#fff0bd');
+        ellipse(g, h.x, h.y, 2.6, 1.35, '#494735');
+      }
+      return layer;
+    }
+
+    const feedColors = ['#ae743d', '#cf9b56', '#e0b570', '#bd874d', '#d9ad72'];
+    function makeGrainAtlas() {
+      const atlas = document.createElement('canvas');
+      atlas.width = feedColors.length * 32; atlas.height = 32;
+      const g = atlas.getContext('2d');
+      feedColors.forEach((color, i) => {
+        g.save(); g.translate(i * 32 + 16, 16); g.rotate((i - 2) * .29);
+        ellipse(g, 0, 0, 14, 11.8, '#946638');
+        ellipse(g, -.5, -.8, 13.5, 10.6, color);
+        ellipse(g, -3.6, -5, 4.9, 1.9, '#f9d89d99');
+        ellipse(g, 5, 2.2, 1.9, 1.4, '#82562c88');
+        g.restore();
+      });
+      return atlas;
+    }
+
+    function sizeStage() {
+      const rect = canvas.getBoundingClientRect();
+      width = rect.width; height = rect.height;
+      dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+      ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+      scale = Math.min(height / 215, width / 258, 1.45);
+      cx = width / 2; cy = height * .48; floor = height - 12;
+      glassBack = jarLayer(false); glassFront = jarLayer(true);
+      grainAtlas = makeGrainAtlas();
+    }
+    sizeStage();
+    new ResizeObserver(sizeStage).observe(canvas);
+
+    // A small bed of contacting grains. Gravity is resolved in the rotating glass frame.
+    const grains = Array.from({ length: 100 }, (_, i) => {
+      const x = -30 + (i % 10) * 6.5 + Math.random();
+      const y = 65 - Math.floor(i / 10) * 6.3;
+      return { x, y, px: x, py: y, r: 2.9 + Math.random() * .8, tile: Math.floor(Math.random() * feedColors.length) };
+    });
+
+    function settle(dt, sin, cos, angularAccel) {
+      for (const grain of grains) {
+        const x = grain.x, y = grain.y;
+        const ax = 640 * sin + angularAccel * y + velocity * velocity * x;
+        const ay = 640 * cos - angularAccel * x + velocity * velocity * y;
+        grain.x += .974 * (x - grain.px) + ax * dt * dt;
+        grain.y += .974 * (y - grain.py) + ay * dt * dt;
+        grain.px = x; grain.py = y;
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < grains.length; i++) {
+          const a = grains[i];
+          for (let j = i + 1; j < grains.length; j++) {
+            const b = grains[j], dx = b.x - a.x, dy = b.y - a.y;
+            const reach = a.r + b.r, d2 = dx * dx + dy * dy;
+            if (d2 >= reach * reach || d2 < .00001) continue;
+            const push = .5 * (reach / Math.sqrt(d2) - 1);
+            a.x -= dx * push; a.y -= dy * push;
+            b.x += dx * push; b.y += dy * push;
+          }
+        }
+        for (const g of grains) {
+          g.y = clamp(g.y, -67 + g.r, 72 - g.r);
+          const shoulder = clamp((-32 - g.y) / 23, 0, 1);
+          const heel = Math.max(0, g.y - 58) * .33;
+          const limit = 39 - 18 * shoulder - heel - g.r;
+          g.x = clamp(g.x, -limit, limit);
+        }
+      }
+    }
+
+    let carry = 0, pending = 0, sumX = 0, sumStrength = 0, total = 0, lastBatch = -Infinity;
+    let lastGrain = -Infinity, pourLog = null, loggedCount = 0;
+    const falling = [];
+    function emit(sin, cos, strength) {
+      const h = holes[Math.floor(Math.random() * holes.length)];
+      const rx = scale * (cos * h.x - sin * h.y);
+      const ry = scale * (sin * h.x + cos * h.y);
+      const speed = scale * (55 + 68 * strength + Math.random() * 16);
+      const spread = scale * (Math.random() - .5) * 22;
+      const x = cx + rx, y = cy + jolt * scale + ry;
+      const vx = sin * speed - ry * velocity + cos * spread;
+      const vy = -cos * speed + rx * velocity + sin * spread + joltVelocity * scale;
+      falling.push({ x, y, vx, vy, r: scale * (2 + Math.random()), splash: 0 });
+      // Use the projected landing position for the tank's horizontal feed coordinate.
+      const gravity = 790 * scale;
+      const flight = (Math.sqrt(vy * vy + 2 * gravity * Math.max(0, floor - y)) - vy) / gravity;
+      sumX += clamp(100 * (x + vx * flight) / width, 0, 100);
+      sumStrength += strength * 100;
+      pending++;
+      $('total').textContent = ++total;
+    }
+
+    function flush(now) {
+      if (!pending || now - lastBatch < 240) return;
+      const n = Math.min(8, pending);
+      const x = sumX / pending, strength = sumStrength / pending;
+      send({ count: n, sumX: n * x, sumStrength: n * strength });
+      sumX -= n * x; sumStrength -= n * strength; pending -= n;
+      lastBatch = now;
+      if (!pourLog || !pourLog.isConnected || $('log').firstElementChild !== pourLog.parentElement || now - lastGrain > 900) {
+        pourLog = log(''); loggedCount = 0;
+      }
+      lastGrain = now;
+      loggedCount += n;
+      pourLog.textContent = '撒出 ' + loggedCount + ' 顆飼料';
+    }
+
+    function step(dt) {
+      sensorAngle += (rawTilt - sensorAngle) * (1 - Math.exp(-dt * 9));
+      let target = drag?.moved ? drag.target : sensing ? sensorAngle : manual;
+      if (flickTime > 0) {
+        const arc = Math.sin(Math.PI * (1 - flickTime / .68));
+        target += (flickSide * 132 - target) * arc;
+        flickTime = Math.max(0, flickTime - dt);
+      }
+      const accel = 170 * (target * rad - angle) - 21 * velocity;
+      velocity += accel * dt;
+      angle += velocity * dt;
+      joltVelocity += (-230 * jolt - 15 * joltVelocity) * dt;
+      jolt += joltVelocity * dt;
+      energy *= Math.exp(-dt * 3.4);
+      const sin = Math.sin(angle), cos = Math.cos(angle);
+      settle(dt, sin, cos, clamp(accel, -55, 55));
+      const flow = clamp((Math.abs(angle) / rad - 42) / 93, 0, 1);
+      if (flow > 0) {
+        carry += (1.4 + 15 * flow + 7 * energy) * dt;
+        if (carry >= 1) {
+          carry -= 1;
+          emit(sin, cos, clamp(.22 + .66 * flow + .28 * energy, .01, 1));
+        }
+      } else carry = 0;
+      for (let i = falling.length - 1; i >= 0; i--) {
+        const p = falling[i];
+        if (p.splash) {
+          p.splash += dt;
+          if (p.splash > .32) falling.splice(i, 1);
         } else {
-          await bleChar.writeValue(bytes);
+          p.vy += 790 * scale * dt;
+          p.x += p.vx * dt; p.y += p.vy * dt;
+          if (p.y >= floor) { p.y = floor; p.splash = dt; }
         }
-      } catch (err) {
-        log(`BLE 傳送失敗: ${err.message || err}`);
       }
     }
 
-    function animateBottlePellets(count) {
-      for (let i = 0; i < count; i++) {
-        const p = document.createElement('div');
-        p.className = 'falling-pellet';
-        const offsetX = (Math.random() - 0.5) * 34;
-        p.style.left = `calc(50% + ${offsetX}px)`;
-        p.style.top = '96px';
-        p.style.setProperty('--dx', `${(Math.random() - 0.5) * 44}px`);
-        p.style.animationDelay = `${i * 55}ms`;
-        elPellets.appendChild(p);
-        setTimeout(() => p.remove(), 800);
+    function draw() {
+      ctx.clearRect(0, 0, width, height);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.strokeStyle = '#c8e4c728'; ctx.lineWidth = 1;
+      const dial = 92 * scale;
+      ctx.beginPath(); ctx.arc(0, 0, dial, -Math.PI * 1.24, Math.PI * .24); ctx.stroke();
+      ctx.beginPath();
+      for (let deg = -126; deg <= 126; deg += 6) {
+        const a = deg * rad, len = deg % 30 === 0 ? 7 : 3;
+        ctx.moveTo(dial * Math.sin(a), -dial * Math.cos(a));
+        ctx.lineTo((dial + len) * Math.sin(a), -(dial + len) * Math.cos(a));
+      }
+      ctx.stroke();
+      ellipse(ctx, dial * Math.sin(angle), -dial * Math.cos(angle), 2.8, 2.8, '#e4cd94');
+      ctx.scale(scale, scale);
+      ctx.translate(0, jolt); ctx.rotate(angle);
+      ctx.drawImage(glassBack, -50, -90, 100, 180);
+      for (const g of grains) {
+        const r = g.r * 1.16;
+        ctx.drawImage(grainAtlas, g.tile * 32, 0, 32, 32, g.x - r, g.y - r, r * 2, r * 2);
+      }
+      ctx.drawImage(glassFront, -50, -90, 100, 180);
+      ctx.restore();
+
+      ctx.strokeStyle = '#b4d3be43';
+      ctx.beginPath(); ctx.moveTo(width * .08, floor + .5); ctx.lineTo(width * .92, floor + .5); ctx.stroke();
+      for (const p of falling) {
+        if (p.splash) {
+          const t = p.splash / .32;
+          ctx.globalAlpha = (1 - t) ** 2;
+          ctx.strokeStyle = '#e4cf97';
+          ctx.beginPath(); ctx.ellipse(p.x, floor, 2 + 15 * t, 1 + 3 * t, 0, 0, 2 * Math.PI); ctx.stroke();
+          for (const side of [-1, 1]) ellipse(ctx, p.x + side * 10 * t, floor - 20 * t * (1 - t), 1, 1, '#f0d99c');
+          ctx.globalAlpha = 1;
+        } else {
+          ellipse(ctx, p.x, p.y, p.r, p.r, '#d9a756');
+          ellipse(ctx, p.x - .7, p.y - 1, p.r * .52, p.r * .4, '#ffe3a0');
+        }
       }
     }
 
-    function triggerPour(count = 3, xNorm = 50, strength = 65, source = '手動') {
-      const now = performance.now();
-      if (now - lastPourAt < 340) return;
-      lastPourAt = now;
-
-      count = Math.max(1, Math.min(8, Math.round(count)));
-      xNorm = Math.max(10, Math.min(90, Math.round(xNorm)));
-      strength = Math.max(15, Math.min(100, Math.round(strength)));
-
-      feedTotal++;
-      elCount.textContent = feedTotal;
-      animateBottlePellets(count);
-      if (navigator.vibrate) navigator.vibrate(25);
-
-      const cmd = `FEED:${count}:${xNorm}:${strength}`;
-      sendCommand(cmd);
-      log(`${source}倒出 ${count} 顆飼料 (${cmd})`);
+    let previous = null, remainder = 0, shown = null;
+    const stepTime = 1 / 120;
+    function frame(now) {
+      if (dpr !== (window.devicePixelRatio || 1)) sizeStage();
+      if (previous !== null) remainder += Math.min((now - previous) / 1000, .05);
+      previous = now;
+      while (remainder >= stepTime) { step(stepTime); remainder -= stepTime; }
+      flush(now);
+      draw();
+      const deg = Math.round(angle / rad);
+      if (deg !== shown) { $('degrees').textContent = deg + '°'; shown = deg; }
+      if (!sliding && Number(slider.value) !== deg) slider.value = deg;
+      requestAnimationFrame(frame);
     }
-
-    // 1. Connect BLE
-    document.getElementById('btnConnect').addEventListener('click', async () => {
-      if (!navigator.bluetooth) {
-        log('此瀏覽器不支援 Web Bluetooth。iPhone 請改用 App Store 的 Bluefy 開啟此頁！');
-        alert('此瀏覽器不支援 Web Bluetooth。\n\niPhone 請安裝免費的「Bluefy」瀏覽器來開啟此網頁！');
-        return;
-      }
-      try {
-        setConnected(false, '搜尋中...');
-        bleDevice = await navigator.bluetooth.requestDevice({
-          filters: [{ name: BLE_DEVICE_NAME }, { services: [BLE_SERVICE_UUID] }],
-          optionalServices: [BLE_SERVICE_UUID]
-        });
-        bleDevice.addEventListener('gattserverdisconnected', () => {
-          bleChar = null;
-          setConnected(false, '已斷線');
-          log('魚缸 BLE 已斷線');
-        });
-        const server = await bleDevice.gatt.connect();
-        const service = await server.getPrimaryService(BLE_SERVICE_UUID);
-        bleChar = await service.getCharacteristic(BLE_CMD_CHAR_UUID);
-        setConnected(true, '已連線 S3');
-        log(`已連線至 ${bleDevice.name || BLE_DEVICE_NAME}`);
-      } catch (err) {
-        setConnected(false, '未連線');
-        log(`連線取消或失敗: ${err.message || err}`);
+    document.addEventListener('visibilitychange', () => {
+      previous = null; remainder = 0;
+      if (document.hidden) {
+        drag = null; sliding = false;
+        // Finish the last partial pour when the user switches to the simulator tab.
+        if (pending) setTimeout(() => flush(performance.now()), Math.max(0, lastBatch + 241 - performance.now()));
       }
     });
-
-    // 2. Enable iOS / Android Gyroscope & Accelerometer
-    document.getElementById('btnSensor').addEventListener('click', async () => {
-      try {
-        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-          const res = await DeviceMotionEvent.requestPermission();
-          if (res !== 'granted') throw new Error('動態感測權限被拒絕');
-        }
-        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-          const res2 = await DeviceOrientationEvent.requestPermission();
-          if (res2 !== 'granted') throw new Error('方向感測權限被拒絕');
-        }
-        startMotionListeners();
-      } catch (err) {
-        log(`無法取得陀螺儀權限 (${err.message})，請改用點擊飼料罐或滑桿！`);
-        alert('無法取得手機傾斜權限（部分 iOS 瀏覽器會限制），可以直接點飼料罐或拉動滑桿倒飼料喔！');
-      }
-    });
-
-    function startMotionListeners() {
-      if (sensorEnabled) return;
-      sensorEnabled = true;
-      document.getElementById('btnSensor').textContent = '✅ 傾斜感應運作中';
-      log('傾斜與搖晃感測器已啟動！將手機傾斜超過 45° 並輕搖試試。');
-
-      window.addEventListener('deviceorientation', (e) => {
-        // gamma: left-right tilt (-90..90), beta: front-back tilt (-180..180)
-        const gamma = e.gamma || 0;
-        const beta = e.beta || 0;
-
-        // Pouring gesture: tilt sideways (gamma) or tip top forward (beta < 20 or beta > 120)
-        const sideTilt = gamma;
-        const forwardPour = beta < 15 ? (45 - beta) : 0;
-        const effectiveTilt = Math.abs(sideTilt) > Math.abs(forwardPour) ? sideTilt : forwardPour;
-
-        currentTiltDeg = Math.max(-135, Math.min(135, effectiveTilt * 1.35));
-        currentRollNorm = Math.max(15, Math.min(85, 50 + (gamma / 90) * 35));
-
-        elTilt.textContent = `${Math.round(Math.abs(currentTiltDeg))}°`;
-        elBottle.style.transform = `rotate(${currentTiltDeg}deg)`;
-
-        // Sustained steep tilt slowly drops pellets
-        if (Math.abs(currentTiltDeg) > 68) {
-          triggerPour(2, currentRollNorm, Math.min(100, Math.abs(currentTiltDeg)), '傾斜');
-        }
-      });
-
-      window.addEventListener('devicemotion', (e) => {
-        const acc = e.acceleration || e.accelerationIncludingGravity;
-        if (!acc) return;
-        const ax = acc.x || 0, ay = acc.y || 0, az = acc.z || 0;
-        const mag = e.acceleration
-          ? Math.sqrt(ax * ax + ay * ay + az * az)
-          : Math.abs(Math.sqrt(ax * ax + ay * ay + az * az) - 9.8);
-
-        currentShake = currentShake * 0.6 + mag * 0.4;
-        elShake.textContent = currentShake.toFixed(1);
-
-        // Tilted (> 38 deg) + shake impulse -> pour food!
-        if (Math.abs(currentTiltDeg) > 38 && mag > 3.8) {
-          const count = Math.min(6, Math.max(2, Math.floor(mag / 2.2)));
-          triggerPour(count, currentRollNorm, Math.min(100, mag * 12), '搖晃');
-        }
-      });
-    }
-
-    // 3. Fallback slider & tap controls
-    elSlider.addEventListener('input', () => {
-      const deg = Number(elSlider.value);
-      currentTiltDeg = deg;
-      elSimAngle.textContent = `${deg}°`;
-      elTilt.textContent = `${Math.abs(deg)}°`;
-      elBottle.style.transform = `rotate(${deg}deg)`;
-      if (Math.abs(deg) > 65) {
-        const xNorm = 50 + (deg / 135) * 28;
-        triggerPour(2, xNorm, Math.min(100, Math.abs(deg)), '滑桿傾斜');
-      }
-    });
-
-    document.getElementById('stage').addEventListener('click', () => {
-      elBottle.style.transform = 'rotate(115deg)';
-      triggerPour(3, 30 + Math.random() * 40, 70, '點擊');
-      setTimeout(() => { elBottle.style.transform = `rotate(${Number(elSlider.value)}deg)`; }, 260);
-    });
-
-    document.getElementById('btnPourNow').addEventListener('click', () => {
-      elBottle.style.transform = 'rotate(-118deg)';
-      triggerPour(4, 30 + Math.random() * 40, 82, '按鈕');
-      setTimeout(() => { elBottle.style.transform = `rotate(${Number(elSlider.value)}deg)`; }, 280);
-    });
-
-    // 4. Mode & Aquarium remote buttons
-    document.querySelectorAll('[data-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('[data-mode]').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        const m = btn.dataset.mode;
-        sendCommand(`MODE:${m}`);
-        log(`切換顯示模式 -> MODE:${m}`);
-      });
-    });
-
-    document.getElementById('btnTap').addEventListener('click', () => {
-      sendCommand('TAP');
-      log('發送指令: TAP (敲魚缸)');
-    });
-
-    document.getElementById('btnAddFish').addEventListener('click', () => {
-      sendCommand('ADD_FISH');
-      log('發送指令: ADD_FISH (+1 條霓虹魚)');
-    });
-
-    document.getElementById('btnSound').addEventListener('click', (e) => {
-      soundOn = !soundOn;
-      e.target.textContent = soundOn ? '🔊 音效:開' : '🔇 音效:關';
-      e.target.classList.toggle('active', soundOn);
-      sendCommand(`SOUND:${soundOn ? 1 : 0}`);
-      log(`切換音效 -> ${soundOn ? '開' : '關'}`);
-    });
+    requestAnimationFrame(frame);
   </script>
 </body>
 </html>
