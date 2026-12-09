@@ -80,13 +80,13 @@
     <div class="deck">
       <section class="instrument" aria-labelledby="jar-title">
         <div class="stage">
-          <div class="panel-head"><h2 id="jar-title">飼料瓶</h2><span class="count">剩餘 <span id="remaining">100</span> 顆 · 已撒 <span id="total">0</span> 顆</span></div>
+          <div class="panel-head"><h2 id="jar-title">飼料瓶</h2><span class="count">已撒 <span id="total">0</span> 顆</span></div>
           <canvas id="tank" aria-label="飼料瓶"></canvas>
           <p class="stage-foot">傾斜手機、拖曳或輕點瓶身</p>
         </div>
         <div class="adjust">
           <div class="range-label"><label for="angle">瓶身角度</label><output id="degrees" for="angle">0°</output></div>
-          <input id="angle" type="range" min="-150" max="150" step="1" value="0">
+          <input id="angle" type="range" min="-135" max="135" step="1" value="0">
           <button id="pour">撒飼料</button>
         </div>
       </section>
@@ -136,14 +136,13 @@
         + ':' + Math.max(1, Math.round(command.sumStrength / command.count));
     }
 
-    const batchInterval = 140;
     async function drain(session) {
       session.writing = true;
       try {
         while (link === session && session.queue.length) {
           const item = session.queue[0];
           if (typeof item !== 'string') {
-            const wait = session.lastFeed + batchInterval - performance.now();
+            const wait = session.lastFeed + 240 - performance.now();
             if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
             if (link !== session) break;
             session.lastFeed = performance.now();
@@ -231,7 +230,6 @@
     const slider = $('angle');
     const rad = Math.PI / 180;
     let width, height, dpr, cx, cy, scale, floor;
-    let offsetX = 0, offsetY = 0, bottleScale = 1;
     let angle = 0, velocity = 0, manual = 0, sensorAngle = 0, rawTilt = 0;
     let jolt = 0, joltVelocity = 0, energy = 0, flickTime = 0, flickSide = 1;
     let sensing = false, drag = null, sliding = false;
@@ -242,7 +240,7 @@
       const screenAngle = (window.screen.orientation?.angle ?? window.orientation ?? 0) * rad;
       const gx = Math.sin(gamma) * Math.cos(beta), gy = Math.sin(beta);
       const side = gx * Math.cos(screenAngle) + gy * Math.sin(screenAngle);
-      rawTilt = clamp(Math.atan2(side, Math.cos(beta) * Math.cos(gamma)) / rad, -150, 150);
+      rawTilt = clamp(Math.atan2(side, Math.cos(beta) * Math.cos(gamma)) / rad, -135, 135);
     }
 
     let lastShake = -Infinity;
@@ -279,10 +277,9 @@
       finally { $('sensor').disabled = false; }
     };
 
-    const flickDuration = 1;
     function flick() {
       flickSide = angle < -0.05 ? -1 : 1;
-      flickTime = flickDuration;
+      flickTime = .68;
       energy = Math.max(energy, .36);
       joltVelocity -= 32;
     }
@@ -304,8 +301,7 @@
     canvas.onpointerdown = e => {
       if (drag || e.button !== 0) return;
       const rect = canvas.getBoundingClientRect();
-      const x = (e.clientX - rect.left - cx - offsetX) / bottleScale;
-      const y = (e.clientY - rect.top - cy - offsetY) / bottleScale - jolt;
+      const x = (e.clientX - rect.left - cx) / scale, y = (e.clientY - rect.top - cy) / scale - jolt;
       const localX = x * Math.cos(angle) + y * Math.sin(angle);
       const localY = y * Math.cos(angle) - x * Math.sin(angle);
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: angle / rad, target: angle / rad,
@@ -318,7 +314,7 @@
       if (Math.hypot(dx, dy) > 4) drag.moved = true;
       if (drag.moved) {
         flickTime = 0;
-        drag.target = clamp(drag.start + dx * 1.45 / scale, -150, 150);
+        drag.target = clamp(drag.start + dx * 1.45 / scale, -135, 135);
       }
     };
     function release(e) {
@@ -418,14 +414,6 @@
       return atlas;
     }
 
-    function positionBottle() {
-      const t = clamp(Math.abs(angle) / (120 * rad), 0, 1);
-      const glide = t * t * (3 - 2 * t);
-      bottleScale = scale * (1 - .38 * glide);
-      offsetX = Math.sign(angle) * glide * (width * .23 - 55 * bottleScale);
-      offsetY = -height * .22 * glide;
-    }
-
     function sizeStage() {
       const rect = canvas.getBoundingClientRect();
       width = rect.width; height = rect.height;
@@ -434,7 +422,6 @@
       ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
       scale = Math.min(height / 215, width / 258, 1.45);
       cx = width / 2; cy = height * .48; floor = height - 12;
-      positionBottle();
       glassBack = jarLayer(false); glassFront = jarLayer(true);
       grainAtlas = makeGrainAtlas();
     }
@@ -442,63 +429,20 @@
     new ResizeObserver(sizeStage).observe(canvas);
 
     // A small bed of contacting grains. Gravity is resolved in the rotating glass frame.
-    const capacity = 100;
-    function makeGrain(x, y) {
-      return { x, y, px: x, py: y, r: 2.9 + Math.random() * .8,
-        tile: Math.floor(Math.random() * feedColors.length), rotation: 0 };
-    }
-    const grains = Array.from({ length: capacity }, (_, i) =>
-      makeGrain(-30 + (i % 10) * 6.5 + Math.random(), 65 - Math.floor(i / 10) * 6.3));
-    const falling = [];
-    let refilling = false, refillPaused = false, refillTime = 0;
+    const grains = Array.from({ length: 100 }, (_, i) => {
+      const x = -30 + (i % 10) * 6.5 + Math.random();
+      const y = 65 - Math.floor(i / 10) * 6.3;
+      return { x, y, px: x, py: y, r: 2.9 + Math.random() * .8, tile: Math.floor(Math.random() * feedColors.length) };
+    });
 
-    function refill(dt) {
-      const tilt = Math.abs(angle) / rad;
-      if (!grains.length && tilt < 20) refilling = true;
-      if (!refilling) return;
-      if (tilt > 25) refillPaused = true;
-      if (tilt < 20) refillPaused = false;
-      if (refillPaused) return;
-      refillTime += dt;
-      if (refillTime < .022) return;
-      const start = Math.floor(Math.random() * 7);
-      for (let i = 0; i < 7; i++) {
-        const x = -15 + ((start + i) % 7) * 5, y = -61;
-        if (grains.some(g => Math.hypot(g.x - x, g.y - y) < g.r + 3.7)) continue;
-        const g = makeGrain(x, y);
-        g.py -= 100 * dt;
-        grains.push(g);
-        refillTime -= .022;
-        $('remaining').textContent = grains.length;
-        if (grains.length === capacity) { refilling = false; refillTime = 0; }
-        return;
-      }
-      refillTime = .022;
-    }
-
-    function bottlePose() {
-      return { x: cx + offsetX, y: cy + offsetY + jolt * bottleScale,
-        scale: bottleScale, sin: Math.sin(angle), cos: Math.cos(angle) };
-    }
-
-    function worldPoint(pose, x, y) {
-      return {
-        x: pose.x + pose.scale * (pose.cos * x - pose.sin * y),
-        y: pose.y + pose.scale * (pose.sin * x + pose.cos * y)
-      };
-    }
-
-    function settle(dt, angularAccel, oldPose) {
-      const pose = bottlePose();
-      const { sin, cos } = pose;
-      for (const g of grains) {
-        const x = g.x, y = g.y;
+    function settle(dt, sin, cos, angularAccel) {
+      for (const grain of grains) {
+        const x = grain.x, y = grain.y;
         const ax = 640 * sin + angularAccel * y + velocity * velocity * x;
         const ay = 640 * cos - angularAccel * x + velocity * velocity * y;
-        const damping = cos < 0 && y < -56 ? .80 : .974;
-        g.x += damping * (x - g.px) + ax * dt * dt;
-        g.y += damping * (y - g.py) + ay * dt * dt;
-        g.px = x; g.py = y;
+        grain.x += .974 * (x - grain.px) + ax * dt * dt;
+        grain.y += .974 * (y - grain.py) + ay * dt * dt;
+        grain.px = x; grain.py = y;
       }
       for (let pass = 0; pass < 2; pass++) {
         for (let i = 0; i < grains.length; i++) {
@@ -513,62 +457,49 @@
           }
         }
         for (const g of grains) {
-          g.y = Math.min(g.y, 72 - g.r);
-          const shoulder = clamp((-29 - g.y) / 27, 0, 1);
+          g.y = clamp(g.y, -67 + g.r, 72 - g.r);
+          const shoulder = clamp((-32 - g.y) / 23, 0, 1);
           const heel = Math.max(0, g.y - 58) * .33;
-          const limit = 39 - 18 * shoulder * shoulder * (3 - 2 * shoulder) - heel - g.r;
+          const limit = 39 - 18 * shoulder - heel - g.r;
           g.x = clamp(g.x, -limit, limit);
-          // Inside the brass cap, each passage narrows to its visible hole.
-          if (g.y < -62) {
-            const h = nearestHole(g.x);
-            const gap = 6 * clamp((g.y - h.y) / (-62 - h.y), 0, 1);
-            g.x = clamp(g.x, h.x - gap, h.x + gap);
-          }
         }
       }
-      for (let i = grains.length - 1; i >= 0; i--) {
-        const g = grains[i];
-        if (g.y > -80) continue;
-        const h = nearestHole(g.x);
-        if (g.y > h.y) continue;
-        // Transform both ends of the grain's last step, including the moving pivot.
-        const before = worldPoint(oldPose, g.px, g.py);
-        const after = worldPoint(pose, g.x, g.y);
-        const vx = (after.x - before.x) / dt, vy = (after.y - before.y) / dt;
-        g.y = h.y;
-        if (cos >= 0 || vy < 0) continue;
-        grains.splice(i, 1);
-        Object.assign(g, worldPoint(pose, g.x, g.y), {
-          vx, vy, rotation: g.rotation + angle, scale: bottleScale, splash: 0,
-          strength: clamp(.22 + .66 * -cos + .28 * energy, .01, 1)
-        });
-        falling.push(g);
-        $('remaining').textContent = grains.length;
-      }
     }
 
-    function nearestHole(x) {
-      return holes[clamp(Math.round(x / 12) + 1, 0, 2)];
-    }
-
-    let pending = 0, sumX = 0, sumStrength = 0, total = 0, lastBatch = -Infinity;
+    let carry = 0, pending = 0, sumX = 0, sumStrength = 0, total = 0, lastBatch = -Infinity;
     let lastGrain = -Infinity, pourLog = null, loggedCount = 0;
-    function flush(now, force = false) {
-      if (!pending || (!force && now - lastBatch < batchInterval)) return;
+    const falling = [];
+    function emit(sin, cos, strength) {
+      const h = holes[Math.floor(Math.random() * holes.length)];
+      const rx = scale * (cos * h.x - sin * h.y);
+      const ry = scale * (sin * h.x + cos * h.y);
+      const speed = scale * (55 + 68 * strength + Math.random() * 16);
+      const spread = scale * (Math.random() - .5) * 22;
+      const x = cx + rx, y = cy + jolt * scale + ry;
+      const vx = sin * speed - ry * velocity + cos * spread;
+      const vy = -cos * speed + rx * velocity + sin * spread + joltVelocity * scale;
+      falling.push({ x, y, vx, vy, r: scale * (2 + Math.random()), splash: 0 });
+      // Use the projected landing position for the tank's horizontal feed coordinate.
+      const gravity = 790 * scale;
+      const flight = (Math.sqrt(vy * vy + 2 * gravity * Math.max(0, floor - y)) - vy) / gravity;
+      sumX += clamp(100 * (x + vx * flight) / width, 0, 100);
+      sumStrength += strength * 100;
+      pending++;
+      $('total').textContent = ++total;
+    }
+
+    function flush(now) {
+      if (!pending || now - lastBatch < 240) return;
+      const n = Math.min(8, pending);
       const x = sumX / pending, strength = sumStrength / pending;
-      const count = pending;
-      while (pending > 0) {
-        const n = Math.min(8, pending);
-        send({ count: n, sumX: n * x, sumStrength: n * strength });
-        pending -= n;
-      }
-      sumX = sumStrength = 0;
+      send({ count: n, sumX: n * x, sumStrength: n * strength });
+      sumX -= n * x; sumStrength -= n * strength; pending -= n;
       lastBatch = now;
       if (!pourLog || !pourLog.isConnected || $('log').firstElementChild !== pourLog.parentElement || now - lastGrain > 900) {
         pourLog = log(''); loggedCount = 0;
       }
       lastGrain = now;
-      loggedCount += count;
+      loggedCount += n;
       pourLog.textContent = '撒出 ' + loggedCount + ' 顆飼料';
     }
 
@@ -576,46 +507,37 @@
       sensorAngle += (rawTilt - sensorAngle) * (1 - Math.exp(-dt * 9));
       let target = drag?.moved ? drag.target : sensing ? sensorAngle : manual;
       if (flickTime > 0) {
-        const arc = Math.min(1, (flickDuration - flickTime) / .16, flickTime / .16);
-        target += (flickSide * 150 - target) * arc;
+        const arc = Math.sin(Math.PI * (1 - flickTime / .68));
+        target += (flickSide * 132 - target) * arc;
         flickTime = Math.max(0, flickTime - dt);
       }
-      const oldPose = bottlePose();
       const accel = 170 * (target * rad - angle) - 21 * velocity;
       velocity += accel * dt;
-      angle = clamp(angle + velocity * dt, -150 * rad, 150 * rad);
-      positionBottle();
+      angle += velocity * dt;
       joltVelocity += (-230 * jolt - 15 * joltVelocity) * dt;
       jolt += joltVelocity * dt;
       energy *= Math.exp(-dt * 3.4);
+      const sin = Math.sin(angle), cos = Math.cos(angle);
+      settle(dt, sin, cos, clamp(accel, -55, 55));
+      const flow = clamp((Math.abs(angle) / rad - 42) / 93, 0, 1);
+      if (flow > 0) {
+        carry += (1.4 + 15 * flow + 7 * energy) * dt;
+        if (carry >= 1) {
+          carry -= 1;
+          emit(sin, cos, clamp(.22 + .66 * flow + .28 * energy, .01, 1));
+        }
+      } else carry = 0;
       for (let i = falling.length - 1; i >= 0; i--) {
         const p = falling[i];
         if (p.splash) {
           p.splash += dt;
           if (p.splash > .32) falling.splice(i, 1);
         } else {
-          p.vx *= Math.exp(-6 * dt);
           p.vy += 790 * scale * dt;
-          const travel = Math.min(dt, Math.max(0, floor - p.y) / p.vy);
-          p.x += p.vx * travel; p.y += p.vy * travel;
-          if (travel < dt || p.y >= floor) {
-            p.y = floor; p.splash = dt;
-            sumX += 100 * clamp((p.x / width - .08) / .84, 0, 1);
-            sumStrength += p.strength * 100;
-            pending++;
-            $('total').textContent = ++total;
-          }
+          p.x += p.vx * dt; p.y += p.vy * dt;
+          if (p.y >= floor) { p.y = floor; p.splash = dt; }
         }
       }
-      settle(dt, clamp(accel, -55, 55), oldPose);
-      refill(dt);
-    }
-
-    function drawGrain(g) {
-      const r = g.r * 1.16 * (g.scale ?? 1);
-      ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.rotation);
-      ctx.drawImage(grainAtlas, g.tile * 32, 0, 32, 32, -r, -r, 2 * r, 2 * r);
-      ctx.restore();
     }
 
     function draw() {
@@ -624,20 +546,22 @@
       ctx.translate(cx, cy);
       ctx.strokeStyle = '#c8e4c728'; ctx.lineWidth = 1;
       const dial = 92 * scale;
-      ctx.beginPath(); ctx.arc(0, 0, dial, -240 * rad, 60 * rad); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, dial, -Math.PI * 1.24, Math.PI * .24); ctx.stroke();
       ctx.beginPath();
-      for (let deg = -150; deg <= 150; deg += 6) {
+      for (let deg = -126; deg <= 126; deg += 6) {
         const a = deg * rad, len = deg % 30 === 0 ? 7 : 3;
         ctx.moveTo(dial * Math.sin(a), -dial * Math.cos(a));
         ctx.lineTo((dial + len) * Math.sin(a), -(dial + len) * Math.cos(a));
       }
       ctx.stroke();
       ellipse(ctx, dial * Math.sin(angle), -dial * Math.cos(angle), 2.8, 2.8, '#e4cd94');
-      ctx.translate(offsetX, offsetY);
-      ctx.scale(bottleScale, bottleScale);
+      ctx.scale(scale, scale);
       ctx.translate(0, jolt); ctx.rotate(angle);
       ctx.drawImage(glassBack, -50, -90, 100, 180);
-      for (const g of grains) drawGrain(g);
+      for (const g of grains) {
+        const r = g.r * 1.16;
+        ctx.drawImage(grainAtlas, g.tile * 32, 0, 32, 32, g.x - r, g.y - r, r * 2, r * 2);
+      }
       ctx.drawImage(glassFront, -50, -90, 100, 180);
       ctx.restore();
 
@@ -652,7 +576,8 @@
           for (const side of [-1, 1]) ellipse(ctx, p.x + side * 10 * t, floor - 20 * t * (1 - t), 1, 1, '#f0d99c');
           ctx.globalAlpha = 1;
         } else {
-          drawGrain(p);
+          ellipse(ctx, p.x, p.y, p.r, p.r, '#d9a756');
+          ellipse(ctx, p.x - .7, p.y - 1, p.r * .52, p.r * .4, '#ffe3a0');
         }
       }
     }
@@ -676,7 +601,7 @@
       if (document.hidden) {
         drag = null; sliding = false;
         // Finish the last partial pour when the user switches to the simulator tab.
-        flush(performance.now(), true);
+        if (pending) setTimeout(() => flush(performance.now()), Math.max(0, lastBatch + 241 - performance.now()));
       }
     });
     requestAnimationFrame(frame);

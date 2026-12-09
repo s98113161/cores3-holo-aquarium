@@ -173,17 +173,17 @@ public:
     // Drop food pellets from above the surface (xNorm: 0..1, strength: 0..1)
     void dropFood(int count, float xNorm, float strength, SoundEvents& sfx) {
         count = (count < 1) ? 1 : (count > 8 ? 8 : count);
-        float baseX = clampf(xNorm, 0.06f, 0.94f) * _w;
-        float spread = 4.0f + strength * 8.0f;
+        float baseX = clampf(xNorm, 0.12f, 0.88f) * _w;
+        float spread = 12.0f + strength * 24.0f;
 
         for (int n = 0; n < count; ++n) {
             for (int i = 0; i < MAX_PELLETS; ++i) {
                 if (!_pellets[i].active) {
                     Pellet& p = _pellets[i];
                     p.active = true;
-                    p.x = clampf(baseX + randFloat(-spread, spread), 10.0f, _w - 10.0f);
+                    p.x = clampf(baseX + randFloat(-spread, spread), 14.0f, _w - 14.0f);
                     p.y = randFloat(2.0f, _waterY * 0.65f);
-                    p.vx = randFloat(-5.0f, 5.0f);
+                    p.vx = randFloat(-14.0f, 14.0f);
                     p.vy = randFloat(42.0f, 68.0f);
                     p.wobblePhase = randFloat(0.0f, 6.28f);
                     p.life = 14.0f;
