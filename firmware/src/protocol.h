@@ -6,9 +6,13 @@
 // Shared between CoreS3-Lite firmware, iPhone/Web feeder, and future M5 feeder
 // ============================================================================
 
-static constexpr const char* BLE_DEVICE_NAME   = "HoloAquarium-S3";
-static constexpr const char* BLE_SERVICE_UUID  = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
-static constexpr const char* BLE_CMD_CHAR_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+static constexpr const char* BLE_DEVICE_NAME     = "HoloAquarium-S3";
+static constexpr const char* BLE_SERVICE_UUID    = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+static constexpr const char* BLE_CMD_CHAR_UUID   = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+static constexpr const char* BLE_STATE_CHAR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+// State characteristic (read/notify): "NEAR:<0|1>:<ps>", e.g. "NEAR:1:320".
+// ps is the raw 11-bit proximity reading. Sensorless boards report "NEAR:1:0".
 
 // Command packet formats (UTF-8 ASCII or compact binary):
 //

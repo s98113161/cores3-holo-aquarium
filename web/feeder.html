@@ -39,6 +39,9 @@
     canvas { width: 100%; height: clamp(244px, 32vw, 320px); display: block; touch-action: none; cursor: grab; }
     canvas:active { cursor: grabbing; }
     .stage-foot { justify-content: center; padding: 4px 12px 16px; color: #c2d0be; font-size: .76rem; letter-spacing: .04em; }
+    #proximity { text-align: center; font-size: .85rem; color: #e5dabe; }
+    #proximity[data-near="true"] { color: #b7edcf; }
+    .bottle-controls { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
     .adjust, aside section { padding: 17px 20px; }
     .range-label { font-size: .84rem; }
     output { color: var(--muted); }
@@ -80,14 +83,15 @@
     <div class="deck">
       <section class="instrument" aria-labelledby="jar-title">
         <div class="stage">
-          <div class="panel-head"><h2 id="jar-title">飼料瓶</h2><span class="count">已撒 <span id="total">0</span> 顆</span></div>
+          <div class="panel-head"><h2 id="jar-title">飼料瓶</h2><span class="count">瓶內 <span id="level">125</span> · 已撒 <span id="total">0</span> 顆</span></div>
           <canvas id="tank" aria-label="飼料瓶"></canvas>
-          <p class="stage-foot">傾斜手機、拖曳或輕點瓶身</p>
+          <p id="proximity" role="status" hidden></p>
+          <p class="stage-foot">左右拖動瓶身瞄準，傾斜手機或輕點瓶身倒料</p>
         </div>
         <div class="adjust">
           <div class="range-label"><label for="angle">瓶身角度</label><output id="degrees" for="angle">0°</output></div>
           <input id="angle" type="range" min="-160" max="160" step="1" value="0">
-          <button id="pour">撒飼料</button>
+          <div class="bottle-controls"><button id="pour">撒飼料</button><button id="refill" disabled>補飼料</button></div>
         </div>
       </section>
       <aside>
@@ -113,9 +117,43 @@
     const BLE_NAME = 'HoloAquarium-S3';
     const SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
     const COMMAND = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+    const BLE_STATE_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
     const channel = 'BroadcastChannel' in window ? new BroadcastChannel('holo-aquarium-sim') : null;
     const encoder = new TextEncoder();
-    let link = null;
+    const decoder = new TextDecoder();
+    let link = null, tankNear = false;
+
+    function setNear(near) {
+      tankNear = near;
+      const indicator = $('proximity');
+      indicator.hidden = !link;
+      indicator.dataset.near = near;
+      const message = near ? '已靠近魚缸，可以倒料' : '請將手機靠近魚缸';
+      if (indicator.textContent !== message) indicator.textContent = message;
+      if (link && !near) link.queue = link.queue.filter(cmd => !cmd.startsWith('FEED:'));
+    }
+
+    async function subscribeProximity(service, session) {
+      let state;
+      try {
+        state = await service.getCharacteristic(BLE_STATE_CHAR_UUID);
+      } catch (err) {
+        if (err.name !== 'NotFoundError') throw err;
+        if (session === link) setNear(true); // Firmware predating the state characteristic.
+        return;
+      }
+      if (session !== link) return;
+      const update = value => {
+        if (session !== link) return;
+        const match = /^NEAR:([01]):(\d+)$/.exec(decoder.decode(value));
+        setNear(match?.[1] === '1');
+      };
+      const changed = event => update(event.target.value);
+      state.addEventListener('characteristicvaluechanged', changed);
+      session.removeStateListener = () => state.removeEventListener('characteristicvaluechanged', changed);
+      await state.startNotifications();
+      update(await state.readValue());
+    }
 
     function log(message) {
       $('empty')?.remove();
@@ -130,29 +168,11 @@
       return label;
     }
 
-    function toWire(command) {
-      if (typeof command === 'string') return command;
-      return 'FEED:' + Math.min(8, command.count) + ':' + Math.round(command.sumX / command.count)
-        + ':' + Math.max(1, Math.round(command.sumStrength / command.count));
-    }
-
     async function drain(session) {
       session.writing = true;
       try {
         while (link === session && session.queue.length) {
-          const item = session.queue[0];
-          if (typeof item !== 'string') {
-            const wait = session.lastFeed + 240 - performance.now();
-            if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
-            if (link !== session) break;
-            session.lastFeed = performance.now();
-          }
-          const bytes = encoder.encode(toWire(item));
-          if (typeof item === 'string' || item.count <= 8) session.queue.shift();
-          else {
-            const left = (item.count - 8) / item.count;
-            item.sumX *= left; item.sumStrength *= left; item.count -= 8;
-          }
+          const bytes = encoder.encode(session.queue.shift());
           const rx = session.rx;
           if (rx.writeValueWithoutResponse && rx.properties.writeWithoutResponse) await rx.writeValueWithoutResponse(bytes);
           else await rx.writeValue(bytes);
@@ -162,15 +182,11 @@
       } finally { session.writing = false; }
     }
 
-    function send(command) {
-      channel?.postMessage({ cmd: toWire(command) });
-      if (!link) return;
-      // On a slow radio, combine adjacent feed batches while preserving control order.
-      const tail = link.queue[link.queue.length - 1];
-      if (typeof command !== 'string' && tail && typeof tail !== 'string') {
-        tail.count += command.count; tail.sumX += command.sumX; tail.sumStrength += command.sumStrength;
-      } else link.queue.push(command);
-      if (!link.writing) drain(link);
+    function send(command, session = link) {
+      channel?.postMessage({ cmd: command });
+      if (!session || session !== link || (command.startsWith('FEED:') && !tankNear)) return;
+      session.queue.push(command);
+      if (session.rx && !session.writing) drain(session);
     }
 
     function status(label) {
@@ -190,15 +206,24 @@
           filters: [{ name: BLE_NAME }, { services: [SERVICE] }], optionalServices: [SERVICE]
         });
         const server = await device.gatt.connect();
-        const service = await server.getPrimaryService(SERVICE);
-        const rx = await service.getCharacteristic(COMMAND);
-        link = { device, rx, queue: [], writing: false, lastFeed: -Infinity };
+        const session = { device, rx: null, queue: [], writing: false };
+        link = session;
+        setNear(false);
         device.addEventListener('gattserverdisconnected', () => {
+          session.removeStateListener?.();
+          if (link !== session) return;
           link = null;
+          setNear(false);
           status('已斷線');
           $('connect').textContent = '連線藍牙';
           log('藍牙已斷線');
         }, { once: true });
+        const service = await server.getPrimaryService(SERVICE);
+        const rx = await service.getCharacteristic(COMMAND);
+        await subscribeProximity(service, session);
+        if (link !== session) return;
+        session.rx = rx;
+        if (session.queue.length) drain(session);
         status('已連線');
         $('connect').textContent = '中斷連線';
         log('已連線 ' + (device.name || BLE_NAME));
@@ -229,7 +254,8 @@
     const canvas = $('tank'), ctx = canvas.getContext('2d');
     const slider = $('angle');
     const rad = Math.PI / 180;
-    let width, height, dpr, cx, cy, scale, floor;
+    let width, height, dpr, cx, cy, scale, floor, waterWidth;
+    let aimOffset = 0, bottleX;
     let angle = 0, velocity = 0, manual = 0, sensorAngle = 0, rawTilt = 0;
     const flickDuration = 1.65;
     let energy = 0, flickTime = 0, flickSide = 1;
@@ -303,11 +329,11 @@
     canvas.onpointerdown = e => {
       if (drag || e.button !== 0) return;
       const rect = canvas.getBoundingClientRect();
-      const x = (e.clientX - rect.left - cx) / scale - joltX, y = (e.clientY - rect.top - cy) / scale - joltY;
+      const x = (e.clientX - rect.left - bottleX) / scale - joltX, y = (e.clientY - rect.top - cy) / scale - joltY;
       const localX = x * Math.cos(angle) + y * Math.sin(angle);
       const localY = y * Math.cos(angle) - x * Math.sin(angle);
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: angle / rad, target: angle / rad,
-        moved: false, hit: Math.abs(localX) < 46 && localY > -88 && localY < 80 };
+        aim: aimOffset, moved: false, hit: Math.abs(localX) < 46 && localY > -88 && localY < 80 };
       canvas.setPointerCapture(e.pointerId);
     };
     canvas.onpointermove = e => {
@@ -316,7 +342,8 @@
       if (Math.hypot(dx, dy) > 4) drag.moved = true;
       if (drag.moved) {
         flickTime = 0;
-        drag.target = clamp(drag.start + dx * 1.45 / scale, -160, 160);
+        if (drag.hit) aimOffset = clamp(drag.aim + dx / width, -.34, .34);
+        else drag.target = clamp(drag.start + dx * 1.45 / scale, -160, 160);
       }
     };
     function release(e) {
@@ -425,6 +452,14 @@
       return atlas;
     }
 
+    function updateAim() {
+      // Follow the tilt with the mouth; a drag trims the aim independently of tilt.
+      const mouth = 81 * scale * Math.sin(angle);
+      const tiltAim = .22 * clamp(angle / (130 * rad), -1, 1);
+      const mouthX = width * clamp(.5 + tiltAim + aimOffset, .12, .88);
+      bottleX = clamp(mouthX - mouth, .16 * width, .84 * width);
+    }
+
     function sizeStage() {
       const rect = canvas.getBoundingClientRect();
       width = rect.width; height = rect.height;
@@ -432,7 +467,9 @@
       canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
       ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
       scale = Math.min(height / 215, width / 258, 1.45);
+      waterWidth = .84 * width;
       cx = width / 2; cy = height * .48; floor = height - 12;
+      updateAim();
       glassBack = jarLayer(false); glassFront = jarLayer(true);
       grainAtlas = makeGrainAtlas();
     }
@@ -448,18 +485,42 @@
       const row = Math.floor(i / 10);
       return newGrain(-35 + (i % 10) * 7.6 + (row % 2) * 2, 69 - row * 7);
     });
-    let refilling = false, refillDelay = 0;
+    let refillMode = null, refillDelay = 0;
+    function capSealed() {
+      return (link && !tankNear) || refillMode === 'manual';
+    }
+
+    function showLevel() {
+      $('level').textContent = grains.length;
+      $('refill').disabled = grains.length >= capacity;
+    }
+    $('refill').onclick = () => {
+      if (grains.length >= capacity) return;
+      refillMode = 'manual';
+      refillDelay = 0;
+      manual = 0;
+      flickTime = 0;
+    };
+
     function refill(dt) {
-      if (Math.abs(angle) > 25 * rad) return;
-      if (grains.length < 28) refilling = true;
-      if (!refilling) return;
+      if (Math.abs(angle) >= 35 * rad && refillMode !== 'manual') return;
+      if (!refillMode && grains.length < 40) refillMode = 'auto';
+      if (!refillMode) return;
       refillDelay -= dt;
       if (refillDelay > 0) return;
-      refillDelay = .075;
-      const g = newGrain((Math.random() - .5) * 23, -57);
-      if (grains.some(p => Math.hypot(g.x - p.x, g.y - p.y) < g.r + p.r)) return;
-      grains.push(g);
-      refilling = grains.length < capacity;
+      const g = newGrain(0, -59);
+      const first = Math.floor(Math.random() * 5);
+      for (let i = 0; i < 5; i++) {
+        g.x = (((first + i) % 5) - 2) * 7;
+        if (grains.some(p => Math.hypot(g.x - p.x, g.y - p.y) < g.r + p.r)) continue;
+        g.px = g.x;
+        g.py = g.y - 340 * dt;
+        grains.push(g);
+        showLevel();
+        refillDelay = Math.max(-dt, refillDelay) + (refillMode === 'manual' ? .016 : .024);
+        if (grains.length === capacity) refillMode = null;
+        return;
+      }
     }
 
     // Project penetration along the wall normal so gravity can slide a grain along it.
@@ -524,14 +585,19 @@
       }
     }
 
-    let pending = 0, sumX = 0, sumStrength = 0, total = 0, lastBatch = -Infinity;
+    let total = 0;
     let lastGrain = -Infinity, pourLog = null, loggedCount = 0;
     const falling = [];
     const gravity = 790;
+    function timeToWater(p) {
+      const drop = Math.max(0, (floor - cy) / scale - p.y);
+      return (Math.sqrt(p.vy * p.vy + 2 * gravity * drop) - p.vy) / gravity;
+    }
+
     function tryExit(i, h, dt, sin, cos) {
       const g = grains[i], dx = g.x - g.px, dy = g.y - g.py;
       g.y = h.y;
-      if (dy >= 0 || h.delay > 0) return;
+      if (capSealed() || dy >= 0 || h.delay > 0) return;
       const vx = dx / dt, vy = dy / dt;
       if (cos >= .08 && (Math.abs(angle) <= 60 * rad || vy >= -30)) return;
 
@@ -544,9 +610,15 @@
 
       grains.splice(i, 1);
       h.delay = .11;
-      g.x = rx + joltX; g.y = ry + joltY;
+      showLevel();
+      g.session = link;
+      g.x = (bottleX - cx) / scale + rx + joltX; g.y = ry + joltY;
       g.vx = cos * vx - sin * vy - velocity * ry + joltVx;
       g.vy = worldVy;
+      // Limit the launch velocity at the edges so the visible arc ends on the water.
+      const flight = timeToWater(g);
+      const reach = .45 * waterWidth / scale; // 5% to 95% of the water line
+      if (flight > 0) g.vx = clamp(g.vx, (-reach - g.x) / flight, (reach - g.x) / flight);
       g.rotation += angle;
       g.spin = velocity + vx * .035;
       g.splash = 0;
@@ -557,35 +629,28 @@
     }
 
     function waterNormX(screenX) {
-      return clamp(100 * (screenX - width * .08) / (width * .84), 0, 100);
+      return clamp(50 + 100 * (screenX - cx) / waterWidth, 0, 100);
     }
 
-    function queueLanding(p, screenX) {
+    function queueLanding(p) {
       if (p.counted) return;
       p.counted = true;
-      sumX += waterNormX(screenX);
-      sumStrength += p.strength;
-      pending++;
-    }
-
-    function flush(now) {
-      if (!pending || now - lastBatch < 140) return;
-      const n = Math.min(8, pending);
-      const x = sumX / pending, strength = sumStrength / pending;
-      send({ count: n, sumX: n * x, sumStrength: n * strength });
-      sumX -= n * x; sumStrength -= n * strength; pending -= n;
-      lastBatch = now;
+      p.splash = stepTime;
+      p.y = (floor - cy) / scale;
+      const x = Math.round(waterNormX(cx + p.x * scale));
+      send('FEED:1:' + x + ':' + Math.round(p.strength), p.session);
+      const now = performance.now();
       if (!pourLog || !pourLog.isConnected || $('log').firstElementChild !== pourLog.parentElement || now - lastGrain > 900) {
         pourLog = log(''); loggedCount = 0;
       }
       lastGrain = now;
-      loggedCount += n;
+      loggedCount++;
       pourLog.textContent = '撒出 ' + loggedCount + ' 顆飼料';
     }
 
     function step(dt) {
       sensorAngle += (rawTilt - sensorAngle) * (1 - Math.exp(-dt * 9));
-      let target = drag?.moved ? drag.target : sensing ? sensorAngle : manual;
+      let target = drag?.moved && !drag.hit ? drag.target : sensing ? sensorAngle : manual;
       if (flickTime > 0) {
         const elapsed = flickDuration - flickTime;
         const mix = clamp(Math.min(elapsed / .42, flickTime / .38), 0, 1);
@@ -596,12 +661,14 @@
         }
         flickTime = Math.max(0, flickTime - dt);
       }
+      if (refillMode === 'manual') target = 0;
       const oldVelocity = velocity;
       velocity += twist;
       twist = 0;
       velocity += (150 * (target * rad - angle) - 24 * velocity) * dt;
       angle = clamp(angle + velocity * dt, -160 * rad, 160 * rad);
       if (Math.abs(angle) === 160 * rad && angle * velocity > 0) velocity = 0;
+      updateAim();
       const accelX = wristKickX / dt - 230 * joltX - 15 * joltVx;
       const accelY = wristKickY / dt - 230 * joltY - 15 * joltVy;
       wristKickX = wristKickY = 0;
@@ -616,14 +683,13 @@
           p.splash += dt;
           if (p.splash > .32) falling.splice(i, 1);
         } else {
-          p.vy += gravity * dt;
-          p.rotation += p.spin * dt;
-          p.x += p.vx * dt; p.y += p.vy * dt;
-          if (cy + p.y * scale >= floor) {
-            p.y = (floor - cy) / scale;
-            p.splash = dt;
-            queueLanding(p, cx + p.x * scale);
-          }
+          const flight = timeToWater(p);
+          const t = Math.min(flight, dt);
+          p.rotation += p.spin * t;
+          p.x += p.vx * t;
+          p.y += (p.vy + .5 * gravity * t) * t;
+          p.vy += gravity * t;
+          if (flight <= dt) queueLanding(p);
         }
       }
       for (const h of holes) h.delay = Math.max(0, h.delay - dt);
@@ -643,7 +709,7 @@
     function draw() {
       ctx.clearRect(0, 0, width, height);
       ctx.save();
-      ctx.translate(cx, cy);
+      ctx.translate(bottleX, cy);
       ctx.strokeStyle = '#c8e4c728'; ctx.lineWidth = 1;
       const dial = 92 * scale;
       ctx.beginPath(); ctx.arc(0, 0, dial, -250 * rad, 70 * rad); ctx.stroke();
@@ -660,10 +726,13 @@
       ctx.drawImage(glassBack, -50, -90, 100, 180);
       for (const g of grains) drawGrain(g);
       ctx.drawImage(glassFront, -50, -90, 100, 180);
+      if (capSealed()) {
+        for (const h of holes) ellipse(ctx, h.x, h.y, boreRadius + .4, 2.6, '#9c875c');
+      }
       ctx.restore();
 
       ctx.strokeStyle = '#b4d3be43';
-      ctx.beginPath(); ctx.moveTo(width * .08, floor + .5); ctx.lineTo(width * .92, floor + .5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - waterWidth / 2, floor + .5); ctx.lineTo(cx + waterWidth / 2, floor + .5); ctx.stroke();
       for (const p of falling) {
         if (p.splash) {
           const t = p.splash / .32;
@@ -686,7 +755,6 @@
       if (previous !== null) remainder += Math.min((now - previous) / 1000, .05);
       previous = now;
       while (remainder >= stepTime) { step(stepTime); remainder -= stepTime; }
-      flush(now);
       draw();
       const deg = Math.round(angle / rad);
       if (deg !== shown) { $('degrees').textContent = deg + '°'; shown = deg; }
@@ -699,12 +767,15 @@
         drag = null; sliding = false;
         for (const p of falling) {
           if (p.counted) continue;
-          const drop = Math.max(0, (floor - cy) / scale - p.y);
-          const flight = (Math.sqrt(p.vy * p.vy + 2 * gravity * drop) - p.vy) / gravity;
-          queueLanding(p, cx + scale * (p.x + p.vx * flight));
+          const flight = timeToWater(p);
+          p.landingTimer = setTimeout(() => {
+            if (p.counted) return;
+            p.x += p.vx * flight;
+            queueLanding(p);
+          }, flight * 1000);
         }
-        // Finish the last partial pour when the user switches to the simulator tab.
-        if (pending) setTimeout(() => flush(performance.now()), Math.max(0, lastBatch + 141 - performance.now()));
+      } else {
+        for (const p of falling) clearTimeout(p.landingTimer);
       }
     });
     requestAnimationFrame(frame);

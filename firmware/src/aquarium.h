@@ -317,9 +317,9 @@ public:
                     ay += (dy / dist) * 150.0f;
                 }
             } else if (_curiousLevel > 0.25f) {
-                // Hand near sensor: fish curiously gather toward center
+                // A stronger proximity signal draws the school closer to the surface.
                 float tx = _w * 0.5f + sinf(_time * 1.4f + f.tailPhase) * 28.0f;
-                float ty = _h * 0.48f + cosf(_time * 1.1f + f.tailPhase) * 20.0f;
+                float ty = _h * (0.48f - 0.20f * _curiousLevel) + cosf(_time * 1.1f + f.tailPhase) * 20.0f;
                 float dx = tx - f.x;
                 float dy = ty - f.y;
                 ax += dx * 1.4f * _curiousLevel;
